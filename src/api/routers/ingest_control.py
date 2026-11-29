@@ -1,3 +1,5 @@
+import hmac
+
 from fastapi import APIRouter, Header, HTTPException
 
 from src.api.schemas.ingest_trigger import (
@@ -18,7 +20,9 @@ router = APIRouter(prefix="/api/v1/ingest", tags=["ingest-control"])
 def _authorize(token: str | None) -> None:
     if ENV.INGEST_TRIGGER_TOKEN is None:
         return
-    if token != ENV.INGEST_TRIGGER_TOKEN:
+    if token is None or not hmac.compare_digest(
+        token.encode(), ENV.INGEST_TRIGGER_TOKEN.encode()
+    ):
         raise HTTPException(status_code=401, detail="Invalid ingest trigger token.")
 
 
