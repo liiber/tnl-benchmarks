@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -80,16 +81,16 @@ def build_tnl() -> None:
     Logger.success(">> Build completed")
 
 
-def compute_machine_hash(data: Mapping[str, Scalar]) -> str:
-    raw = "|".join(
-        [
-            str(data.get("CPU model name", "unknown")),
-            str(data.get("CPU cores", 0)),
-            str(data.get("GPU name", "none")),
-            str(data.get("GPU CUDA cores", 0)),
-        ]
-    )
-    return hashlib.sha256(raw.encode()).hexdigest()
+def compute_machine_hash(machine_fields: Mapping[str, Scalar]) -> str:
+    # Must stay identical to _machine_hash in alembic/versions/0002_lossless_values.py.
+    identity = [
+        machine_fields["cpu_model_name"],
+        machine_fields["cpu_cores"],
+        machine_fields["gpu_name"],
+        machine_fields["gpu_cuda_cores"],
+        machine_fields["host_name"],
+    ]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def compute_run_hash(

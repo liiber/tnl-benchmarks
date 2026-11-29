@@ -19,18 +19,17 @@ def build_machine_fields(metadata: Mapping[str, Scalar]) -> dict[str, Scalar]:
     by the ORM model, applying the same conversions as the rest of the ingest pipeline.
     """
     return {
-        "cpu_cache_sizes": metadata.get("CPU cache sizes (L1d, L1i, L2, L3) (kiB)")
-        or None,
-        "cpu_cores": convert_to_optional_int(metadata.get("CPU cores")) or 0,
+        "cpu_cache_sizes": normalize_nullable(
+            metadata.get("CPU cache sizes (L1d, L1i, L2, L3) (kiB)")
+        ),
+        "cpu_cores": convert_to_optional_int(metadata.get("CPU cores")),
         "cpu_max_frequency": convert_to_optional_int(
             metadata.get("CPU max frequency (MHz)")
-        )
-        or 0,
+        ),
         "cpu_model_name": normalize_nullable(metadata.get("CPU model name")),
         "cpu_threads_per_core": convert_to_optional_int(
             metadata.get("CPU threads per core")
-        )
-        or 0,
+        ),
         "gpu_name": normalize_nullable(metadata.get("GPU name")),
         "gpu_cuda_cores": convert_to_optional_int(metadata.get("GPU CUDA cores")),
         "gpu_architecture": convert_to_optional_float(metadata.get("GPU architecture")),
@@ -47,7 +46,7 @@ def build_machine_fields(metadata: Mapping[str, Scalar]) -> dict[str, Scalar]:
             metadata.get("GPU memory clock rate (MHz)")
         ),
         "openmp_enabled": metadata.get("OpenMP enabled", "no") == "yes",
-        "openmp_threads": convert_to_optional_int(metadata.get("OpenMP threads")) or 0,
+        "openmp_threads": convert_to_optional_int(metadata.get("OpenMP threads")),
         "architecture": normalize_nullable(metadata.get("architecture")),
         "host_name": normalize_nullable(metadata.get("host name")),
         "system": normalize_nullable(metadata.get("system")),

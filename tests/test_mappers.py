@@ -42,12 +42,12 @@ class TestBuildMachineFields:
         assert fields["gpu_name"] is None
         assert fields["gpu_cuda_cores"] is None
 
-    def test_required_numeric_fields_default_to_zero_when_absent(self) -> None:
+    def test_absent_numeric_fields_are_none_not_zero(self) -> None:
         fields = build_machine_fields({})
-        assert fields["cpu_cores"] == 0
-        assert fields["cpu_max_frequency"] == 0
-        assert fields["cpu_threads_per_core"] == 0
-        assert fields["openmp_threads"] == 0
+        assert fields["cpu_cores"] is None
+        assert fields["cpu_max_frequency"] is None
+        assert fields["cpu_threads_per_core"] is None
+        assert fields["openmp_threads"] is None
 
     def test_returns_all_model_columns(self) -> None:
         fields = build_machine_fields(CPU_METADATA)

@@ -1,6 +1,6 @@
 import json
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from src.ingest.converters import (
     Scalar,
@@ -25,12 +25,20 @@ _METRIC_SOURCE_KEYS = frozenset(
         "cycles/op",
         "cycles_stddev/cycles",
         "ops_per_loop",
-        # "speedup" is a derived, run-varying ratio (the speedup column was dropped from
-        # the schema). Excluded here so it is not stored as metadata, where it would
-        # otherwise become part of the regression composite key and break run matching.
+        # "speedup" is a derived, run-varying ratio (removed from TNL in 2026). Excluded
+        # here so it is not stored as metadata, where it would otherwise become part of
+        # the regression composite key and break run matching.
         "speedup",
     }
 )
+
+# Result values that some benchmark families append to the standard columns
+# (LinearSolvers, Eigen, ODESolvers, DenseMatrices). They vary between runs, so like
+# "speedup" they must not end up in metadata, but unlike it they are worth keeping.
+_EXTRA_VALUE_KEYS = frozenset(
+    {"solved", "iterations", "residue precond", "residue true", "error", "EOC", "iters"}
+)
+_EXTRA_VALUE_KEY_PREFIX = "Diff."
 
 # TNL names the operation field differently across benchmark families: most use
 # "operation", the segments benchmark uses "function", and the sort benchmark only
@@ -41,13 +49,14 @@ _OPERATION_KEYS = ("operation", "function", "performer")
 class ParsedMetrics(TypedDict):
     time: float
     time_median: float | None
-    stddev: float
-    stddev_time: float
-    loops: int
+    stddev: float | None
+    stddev_time: float | None
+    loops: int | None
     bandwidth: float | None
     cpu_cycles: float | None
     cpu_cycles_median: float | None
     cpu_cycles_stddev: float | None
+    cpu_cycles_stddev_relative: float | None
     cpu_cycles_per_operation: float | None
     ops_per_loop: int | None
 
@@ -56,6 +65,25 @@ class ParsedRow(TypedDict):
     operation: str | None
     metrics: ParsedMetrics
     metadata: dict[str, str | None]
+    extra_values: dict[str, str | None]
+
+
+class SkippedLine(NamedTuple):
+    line_number: int
+    reason: str
+
+
+class ParsedLog(NamedTuple):
+    rows: list[ParsedRow]
+    skipped: list[SkippedLine]
+
+
+def _is_extra_value_key(key: str) -> bool:
+    return key in _EXTRA_VALUE_KEYS or key.startswith(_EXTRA_VALUE_KEY_PREFIX)
+
+
+def _to_text(value: Scalar) -> str | None:
+    return None if value is None else str(value)
 
 
 def _resolve_operation(row: Mapping[str, Scalar]) -> tuple[str | None, str | None]:
@@ -71,6 +99,54 @@ def _resolve_operation(row: Mapping[str, Scalar]) -> tuple[str | None, str | Non
     return None, None
 
 
+def _parse_metrics(row: Mapping[str, Scalar], time: float) -> ParsedMetrics:
+    return ParsedMetrics(
+        time=time,
+        time_median=convert_to_optional_float(row.get("time_median")),
+        stddev=convert_to_optional_float(row.get("time_stddev", row.get("stddev"))),
+        stddev_time=convert_to_optional_float(
+            row.get("time_stddev/time", row.get("stddev/time"))
+        ),
+        loops=convert_to_optional_int(row.get("loops")),
+        bandwidth=convert_to_optional_float(row.get("bandwidth")),
+        cpu_cycles=convert_to_optional_float(row.get("cycles")),
+        cpu_cycles_median=convert_to_optional_float(row.get("cycles_median")),
+        cpu_cycles_stddev=convert_to_optional_float(row.get("cycles_stddev")),
+        cpu_cycles_stddev_relative=convert_to_optional_float(
+            row.get("cycles_stddev/cycles")
+        ),
+        cpu_cycles_per_operation=convert_to_optional_float(row.get("cycles/op")),
+        ops_per_loop=convert_to_optional_int(row.get("ops_per_loop")),
+    )
+
+
+def _parse_row(row: Mapping[str, Scalar]) -> ParsedRow:
+    time = convert_to_optional_float(row.get("time"))
+    if time is None:
+        # Failed benchmarks are logged as their metadata plus an "error" message and
+        # no timing. Note that Eigen and ODESolvers also use "error" for the numerical
+        # error of a successful result, so "error" alone does not mean a failure.
+        raise ValueError(f"no measured time ({row.get('error', 'no error message')})")
+
+    operation, operation_key = _resolve_operation(row)
+    return ParsedRow(
+        operation=operation,
+        metrics=_parse_metrics(row, time),
+        metadata={
+            key: _to_text(value)
+            for key, value in row.items()
+            if key != operation_key
+            and key not in _METRIC_SOURCE_KEYS
+            and not _is_extra_value_key(key)
+        },
+        extra_values={
+            key: _to_text(value)
+            for key, value in row.items()
+            if _is_extra_value_key(key)
+        },
+    )
+
+
 def parse_metadata(path: str) -> dict[str, Scalar]:
     with open(path) as file:
         metadata = json.load(file)
@@ -79,58 +155,27 @@ def parse_metadata(path: str) -> dict[str, Scalar]:
     return metadata
 
 
-def parse_log(path: str) -> list[ParsedRow]:
-    results: list[ParsedRow] = []
+def parse_log(path: str) -> ParsedLog:
+    rows: list[ParsedRow] = []
+    skipped: list[SkippedLine] = []
 
     with open(path) as file:
-        for line in file:
+        for line_number, line in enumerate(file, start=1):
             line = line.strip()
-
             if not line.startswith("{"):
                 continue
 
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                skipped.append(SkippedLine(line_number, f"invalid JSON: {exc}"))
+                continue
 
-            metrics: ParsedMetrics = {
-                "time": convert_to_optional_float(row.get("time")) or 0.0,
-                "time_median": convert_to_optional_float(row.get("time_median")),
-                "stddev": convert_to_optional_float(
-                    row.get("time_stddev", row.get("stddev"))
-                )
-                or 0.0,
-                "stddev_time": convert_to_optional_float(
-                    row.get("time_stddev/time", row.get("stddev/time"))
-                )
-                or 0.0,
-                "loops": convert_to_optional_int(row.get("loops")) or 0,
-                "bandwidth": convert_to_optional_float(row.get("bandwidth")),
-                "cpu_cycles": convert_to_optional_float(row.get("cycles")),
-                "cpu_cycles_median": convert_to_optional_float(
-                    row.get("cycles_median")
-                ),
-                "cpu_cycles_stddev": convert_to_optional_float(
-                    row.get("cycles_stddev")
-                ),
-                "cpu_cycles_per_operation": convert_to_optional_float(
-                    row.get("cycles/op")
-                ),
-                "ops_per_loop": convert_to_optional_int(row.get("ops_per_loop")),
-            }
+            try:
+                parsed = _parse_row(row)
+            except ValueError as exc:
+                skipped.append(SkippedLine(line_number, str(exc)))
+                continue
+            rows.append(parsed)
 
-            operation, operation_key = _resolve_operation(row)
-
-            metadata = {
-                k: str(v) if v is not None else None
-                for k, v in row.items()
-                if k != operation_key and k not in _METRIC_SOURCE_KEYS
-            }
-
-            results.append(
-                {
-                    "operation": operation,
-                    "metrics": metrics,
-                    "metadata": metadata,
-                }
-            )
-
-    return results
+    return ParsedLog(rows=rows, skipped=skipped)

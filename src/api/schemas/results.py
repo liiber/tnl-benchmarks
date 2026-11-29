@@ -12,20 +12,22 @@ class BenchmarkResultResponse(BaseModel):
     run_hash: str = Field(alias="runHash")
     start_time: datetime = Field(alias="startTime")
     end_time: datetime = Field(alias="endTime")
-    duration: float
+    duration: float | None
     source_version: str = Field(alias="sourceVersion")
     machine: str | None
     time: float
     time_median: float | None = Field(alias="timeMedian")
-    stddev: float
-    stddev_time: float = Field(alias="stddevTime")
-    loops: int
+    stddev: float | None
+    stddev_time: float | None = Field(alias="stddevTime")
+    loops: int | None
     bandwidth: float | None
     cpu_cycles: float | None = Field(alias="cpuCycles")
     cpu_cycles_median: float | None = Field(alias="cpuCyclesMedian")
     cpu_cycles_stddev: float | None = Field(alias="cpuCyclesStddev")
+    cpu_cycles_stddev_relative: float | None = Field(alias="cpuCyclesStddevRelative")
     cpu_cycles_per_operation: float | None = Field(alias="cpuCyclesPerOperation")
     ops_per_loop: int | None = Field(alias="opsPerLoop")
+    extra_values: dict[str, str | None] = Field(alias="extraValues")
     metadata: dict[str, str | None]
 
 

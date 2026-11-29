@@ -10,8 +10,9 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, text
 
 from src.database import Base
 
@@ -52,15 +53,19 @@ class BenchmarkResult(Base):
     run_id: Mapped[int] = mapped_column(Integer, ForeignKey("benchmark_run.id"))
     time: Mapped[float] = mapped_column(Float)
     time_median: Mapped[float | None] = mapped_column(Float)
-    stddev: Mapped[float] = mapped_column(Float)
-    stddev_time: Mapped[float] = mapped_column(Float)
-    loops: Mapped[int] = mapped_column(Integer)
+    stddev: Mapped[float | None] = mapped_column(Float)
+    stddev_time: Mapped[float | None] = mapped_column(Float)
+    loops: Mapped[int | None] = mapped_column(Integer)
     bandwidth: Mapped[float | None] = mapped_column(Float)
     cpu_cycles: Mapped[float | None] = mapped_column(Float)
     cpu_cycles_median: Mapped[float | None] = mapped_column(Float)
     cpu_cycles_stddev: Mapped[float | None] = mapped_column(Float)
+    cpu_cycles_stddev_relative: Mapped[float | None] = mapped_column(Float)
     cpu_cycles_per_operation: Mapped[float | None] = mapped_column(Float)
     ops_per_loop: Mapped[int | None] = mapped_column(Integer)
+    extra_values: Mapped[dict[str, str | None]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb")
+    )
 
     operation: Mapped[BenchmarkOperation] = relationship(back_populates="results")
     run: Mapped[BenchmarkRun] = relationship(back_populates="results")
@@ -95,7 +100,7 @@ class BenchmarkRun(Base):
     machine_id: Mapped[int] = mapped_column(Integer, ForeignKey("benchmark_machine.id"))
     start_time: Mapped[datetime] = mapped_column(TIMESTAMP, default=func.now())
     end_time: Mapped[datetime] = mapped_column(TIMESTAMP)
-    duration: Mapped[float] = mapped_column(Float)
+    duration: Mapped[float | None] = mapped_column(Float)
     source_url: Mapped[str] = mapped_column(String)
     source_version: Mapped[str] = mapped_column(String(64))
 
@@ -109,10 +114,10 @@ class BenchmarkMachine(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     machine_hash: Mapped[str] = mapped_column(String(128), unique=True)
     cpu_cache_sizes: Mapped[str | None] = mapped_column(String(255))
-    cpu_cores: Mapped[int] = mapped_column(Integer)
-    cpu_max_frequency: Mapped[int] = mapped_column(Integer)
+    cpu_cores: Mapped[int | None] = mapped_column(Integer)
+    cpu_max_frequency: Mapped[int | None] = mapped_column(Integer)
     cpu_model_name: Mapped[str | None] = mapped_column(String(255))
-    cpu_threads_per_core: Mapped[int] = mapped_column(Integer)
+    cpu_threads_per_core: Mapped[int | None] = mapped_column(Integer)
     gpu_cuda_cores: Mapped[int | None] = mapped_column(Integer)
     gpu_architecture: Mapped[float | None] = mapped_column(Float)
     gpu_clock_rate_mhz: Mapped[float | None] = mapped_column(Float)
@@ -121,7 +126,7 @@ class BenchmarkMachine(Base):
     gpu_memory_clock_rate_mhz: Mapped[float | None] = mapped_column(Float)
     gpu_name: Mapped[str | None] = mapped_column(String(255))
     openmp_enabled: Mapped[bool] = mapped_column(Boolean)
-    openmp_threads: Mapped[int] = mapped_column(Integer)
+    openmp_threads: Mapped[int | None] = mapped_column(Integer)
     architecture: Mapped[str | None] = mapped_column(String(255))
     host_name: Mapped[str | None] = mapped_column(String(255))
     system: Mapped[str | None] = mapped_column(String(255))

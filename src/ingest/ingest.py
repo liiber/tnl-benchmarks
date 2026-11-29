@@ -103,7 +103,13 @@ async def ingest_results(
 
     all_rows: list[ParsedRow] = []
     for _metadata_path, log_path in files:
-        all_rows.extend(row for row in parse_log(log_path) if row["operation"])
+        parsed = parse_log(log_path)
+        for skipped in parsed.skipped:
+            Logger.warning(
+                f">> [{benchmark_name}] {os.path.basename(log_path)}"
+                f":{skipped.line_number} skipped: {skipped.reason}"
+            )
+        all_rows.extend(row for row in parsed.rows if row["operation"])
 
     if not all_rows:
         Logger.warning(f">> [{benchmark_name}] No operations found, skipping")
@@ -112,7 +118,8 @@ async def ingest_results(
     async with async_session() as session:
         async with session.begin():
             metadata = parse_metadata(files[0][0])
-            machine_hash = compute_machine_hash(metadata)
+            machine_fields = build_machine_fields(metadata)
+            machine_hash = compute_machine_hash(machine_fields)
             run_hash = compute_run_hash(
                 commit_hash,
                 machine_hash,
@@ -141,7 +148,7 @@ async def ingest_results(
                 session,
                 BenchmarkMachine,
                 machine_hash=machine_hash,
-                defaults=build_machine_fields(metadata),
+                defaults=machine_fields,
             )
 
             run = BenchmarkRun(
@@ -187,8 +194,10 @@ async def ingest_results(
                     cpu_cycles=metrics["cpu_cycles"],
                     cpu_cycles_median=metrics["cpu_cycles_median"],
                     cpu_cycles_stddev=metrics["cpu_cycles_stddev"],
+                    cpu_cycles_stddev_relative=metrics["cpu_cycles_stddev_relative"],
                     cpu_cycles_per_operation=metrics["cpu_cycles_per_operation"],
                     ops_per_loop=metrics["ops_per_loop"],
+                    extra_values=row["extra_values"],
                     metadata_entries=[
                         BenchmarkResultMetadata(key=k, value=v)
                         for k, v in row["metadata"].items()
