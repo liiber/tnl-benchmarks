@@ -30,7 +30,10 @@ class Environment(BaseSettings):
     TNL_USE_OPENMP: bool = True
     TNL_USE_MPI: bool = False
     TNL_BUILD_TARGET: str = "benchmarks"
-    TNL_BENCHMARK_NAMING_PATTERN: str = "tnl-benchmark"
+    # Glob patterns over benchmark names without the "tnl-benchmark-" prefix,
+    # matched like the --include / --exclude options of TNL's runner.
+    TNL_BENCHMARK_INCLUDE: list[str] = ["*"]
+    TNL_BENCHMARK_EXCLUDE: list[str] = []
     TNL_BENCHMARK_TIMEOUT_SECONDS: int | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

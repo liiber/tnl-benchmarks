@@ -1,5 +1,7 @@
+import contextlib
 import hashlib
 import os
+import signal
 import subprocess
 from collections.abc import Mapping, Sequence
 
@@ -24,7 +26,18 @@ def run_command(
     timeout: float | None = None,
     env: Mapping[str, str] | None = None,
 ) -> None:
-    subprocess.run(cmd, check=True, cwd=cwd, timeout=timeout, env=env)
+    # The command gets its own process group, so that a timeout or an interrupt stops
+    # the whole tree (e.g. uv -> TNL's runner -> benchmark), not only its root.
+    process = subprocess.Popen(cmd, cwd=cwd, env=env, process_group=0)
+    try:
+        return_code = process.wait(timeout=timeout)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
+    if return_code != 0:
+        raise subprocess.CalledProcessError(return_code, cmd)
 
 
 def git_clone_or_pull() -> None:

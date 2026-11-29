@@ -1,8 +1,13 @@
+import os
+import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from src.ingest.mappers import parse_machine_info
-from src.ingest.utils import compute_run_hash
+from src.ingest.utils import compute_run_hash, run_command
 from src.types import CommitHash, MachineHash
 
 COMMIT = CommitHash("c0ffee")
@@ -40,3 +45,30 @@ class TestRunHash:
         assert compute_run_hash(
             COMMIT, MACHINE, "tnl-benchmark-blas", [str(first_log)]
         ) != compute_run_hash(COMMIT, MACHINE, "tnl-benchmark-blas", [str(second_log)])
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class TestRunCommand:
+    def test_failing_command_raises(self) -> None:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_command(["sh", "-c", "exit 3"])
+
+    def test_timeout_stops_the_whole_process_tree(self, tmp_path: Path) -> None:
+        pid_file = tmp_path / "grandchild.pid"
+        script = f"sleep 30 & echo $! > {pid_file}; wait"
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_command(["sh", "-c", script], timeout=1)
+
+        grandchild_pid = int(pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while _is_running(grandchild_pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _is_running(grandchild_pid)

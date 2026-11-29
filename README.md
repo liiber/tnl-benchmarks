@@ -4,8 +4,20 @@ A system for automated execution, storage, and regression analysis of [TNL](http
 
 ## How it works
 
-1. **Ingest** — clones/updates the TNL repository, builds benchmarks via `just`, runs each binary, parses results and stores them in PostgreSQL.
+1. **Ingest** — clones/updates the TNL repository, builds benchmarks via `just`, runs each benchmark through TNL's own runner (`src/Tools/tnl-run-benchmarks.py`), parses its results and stores them in PostgreSQL before the next benchmark starts.
 2. **API** — FastAPI service for querying results, managing regression baselines, and triggering ingest remotely.
+
+## Benchmark configuration
+
+Benchmark parameters live in `benchmarks.toml`, in the format of TNL's runner
+(see `src/Benchmarks/benchmarks.example.toml` in TNL). Benchmarks are named by their
+executable without the `tnl-benchmark-` prefix, and every backend is a separate
+executable: `blas` runs on the host, `blas-cuda` on the GPU. Benchmarks that are built
+but not listed run with TNL's defaults.
+
+The ingest sets `common.bin_dir`, `common.output_mode` and each benchmark's `log_file`
+itself. Relative paths in `params` (e.g. `./static/...`) are resolved against this
+project.
 
 ## Environment setup
 
@@ -42,9 +54,12 @@ TNL_CMAKE_BUILD_TYPE=Release
 # Build only specific benchmark(s). Use "benchmarks" to build all.
 TNL_BUILD_TARGET=benchmarks
 
-# Run only binaries matching this prefix. Use "tnl-benchmark" for all.
-TNL_BENCHMARK_NAMING_PATTERN=tnl-benchmark
+# Which benchmarks to run: glob patterns over names without the "tnl-benchmark-"
+# prefix, e.g. ["blas*", "*-cuda"]. Matched like the runner's --include / --exclude.
+TNL_BENCHMARK_INCLUDE=["*"]
+TNL_BENCHMARK_EXCLUDE=[]
 
-# Kill any single benchmark binary after this many seconds (empty = no timeout).
+# Stop a benchmark (the runner and everything it started) after this many seconds
+# (empty = no timeout).
 TNL_BENCHMARK_TIMEOUT_SECONDS=3600
 ```
