@@ -65,7 +65,7 @@ TNL_BENCHMARK_EXCLUDE=[]
 TNL_BENCHMARK_TIMEOUT_SECONDS=3600
 ```
 
-## Logs and raw output
+## Logs, raw output and diagnostics
 
 - Every ingest run logs to stderr and to `<WORKSPACE_PATH>/logs/ingest-<UTC time>.log`.
   `LOG_LEVEL=DEBUG` in `.env` adds the runner commands and configs, hashes and row
@@ -73,6 +73,10 @@ TNL_BENCHMARK_TIMEOUT_SECONDS=3600
 - The raw output of every executed benchmark (`.log`, `.metadata.json` and the runner
   config it ran with) is kept in `<WORKSPACE_PATH>/archive/<UTC time>-<TNL commit>/`,
   so that runs can be parsed again after the parser or the schema changes.
+- `python -m src.scripts.diagnose` (inside a container) prints versions, settings
+  (secrets hidden), the TNL checkout, the selected benchmarks, GPU and load, the
+  migration state, row counts, the latest runs and log files — paste it into a bug
+  report.
 
 ## Tests
 
