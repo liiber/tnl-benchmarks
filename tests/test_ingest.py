@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 import src.ingest.ingest as ing
+from src.environment import ENV, Environment
 from src.ingest.runner_config import (
     RunnerBenchmark,
     RunnerCommon,
@@ -134,6 +135,34 @@ class TestRunBenchmarks:
         list(ing.run_benchmarks(execute=True))
 
         assert [name for name, _ in runner.calls] == ["foo"]
+
+
+class TestBenchmarkSelection:
+    @pytest.fixture(autouse=True)
+    def _binaries(self, bin_dir: Path) -> None:
+        for name in ["blas", "blas-cuda", "sort", "sort-cuda"]:
+            _make_binary(bin_dir, f"tnl-benchmark-{name}")
+
+    def test_everything_runs_by_default(self) -> None:
+        assert ing._discover_benchmark_binaries() == [
+            "tnl-benchmark-blas",
+            "tnl-benchmark-blas-cuda",
+            "tnl-benchmark-sort",
+            "tnl-benchmark-sort-cuda",
+        ]
+
+    def test_include_and_exclude_globs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ENV, "TNL_BENCHMARK_INCLUDE", ["*-cuda"])
+        monkeypatch.setattr(ENV, "TNL_BENCHMARK_EXCLUDE", ["sort*"])
+
+        assert ing._discover_benchmark_binaries() == ["tnl-benchmark-blas-cuda"]
+
+    def test_patterns_are_read_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TNL_BENCHMARK_INCLUDE", '["blas*", "sort"]')
+
+        assert Environment().TNL_BENCHMARK_INCLUDE == ["blas*", "sort"]
 
 
 class TestBenchmarkConfig:

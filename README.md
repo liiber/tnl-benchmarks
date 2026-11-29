@@ -54,8 +54,10 @@ TNL_CMAKE_BUILD_TYPE=Release
 # Build only specific benchmark(s). Use "benchmarks" to build all.
 TNL_BUILD_TARGET=benchmarks
 
-# Run only binaries matching this prefix. Use "tnl-benchmark" for all.
-TNL_BENCHMARK_NAMING_PATTERN=tnl-benchmark
+# Which benchmarks to run: glob patterns over names without the "tnl-benchmark-"
+# prefix, e.g. ["blas*", "*-cuda"]. Matched like the runner's --include / --exclude.
+TNL_BENCHMARK_INCLUDE=["*"]
+TNL_BENCHMARK_EXCLUDE=[]
 
 # Stop a benchmark (the runner and everything it started) after this many seconds
 # (empty = no timeout).

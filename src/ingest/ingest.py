@@ -1,4 +1,5 @@
 import contextlib
+import fnmatch
 import json
 import os
 import signal
@@ -7,6 +8,7 @@ import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from types import FrameType
 
 from sqlalchemy import select
@@ -67,15 +69,29 @@ def _load_benchmark_config() -> RunnerConfig:
     return load_runner_config(BENCHMARK_CONFIG_FILE)
 
 
+def _is_selected(runner_name: str) -> bool:
+    included = any(
+        fnmatch.fnmatch(runner_name, pattern) for pattern in ENV.TNL_BENCHMARK_INCLUDE
+    )
+    excluded = any(
+        fnmatch.fnmatch(runner_name, pattern) for pattern in ENV.TNL_BENCHMARK_EXCLUDE
+    )
+    return included and not excluded
+
+
 def _discover_benchmark_binaries() -> list[str]:
-    if not os.path.isdir(TNL_BENCHMARKS_BUILD_OUTPUT_DIR):
+    # The same rule as discover_benchmarks in TNL's runner: executable files whose
+    # name starts with the prefix.
+    bin_dir = Path(TNL_BENCHMARKS_BUILD_OUTPUT_DIR)
+    if not bin_dir.is_dir():
         return []
     return sorted(
-        entry.name
-        for entry in os.scandir(TNL_BENCHMARKS_BUILD_OUTPUT_DIR)
-        if entry.name.startswith(ENV.TNL_BENCHMARK_NAMING_PATTERN)
-        and entry.is_file()
-        and os.access(entry.path, os.X_OK)
+        path.name
+        for path in bin_dir.iterdir()
+        if path.name.startswith(TNL_BENCHMARK_PREFIX)
+        and path.is_file()
+        and os.access(path, os.X_OK)
+        and _is_selected(path.name.removeprefix(TNL_BENCHMARK_PREFIX))
     )
 
 
