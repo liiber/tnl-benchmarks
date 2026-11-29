@@ -28,7 +28,9 @@ def _require_database() -> None:
 
 @pytest.fixture
 def alembic_config() -> Config:
-    return Config("alembic.ini")
+    config = Config("alembic.ini")
+    config.attributes["configure_logger"] = False
+    return config
 
 
 @pytest.fixture

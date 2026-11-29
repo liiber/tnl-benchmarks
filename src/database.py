@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 
 from alembic.config import Config
@@ -20,6 +21,8 @@ from src.types import (
 )
 
 DB_URL = f"postgresql+asyncpg://{ENV.DB_USER}:{ENV.DB_PASSWORD}@{ENV.DB_HOST}:{ENV.DB_PORT}/{ENV.DB_NAME}"
+
+logger = logging.getLogger(__name__)
 
 DB_CONNECT_RETRIES = 10
 DB_CONNECT_RETRY_DELAY_SECONDS = 2
@@ -48,7 +51,9 @@ class Base(DeclarativeBase):
 
 
 def _run_migrations_sync() -> None:
-    command.upgrade(Config("alembic.ini"), "head")
+    config = Config("alembic.ini")
+    config.attributes["configure_logger"] = False
+    command.upgrade(config, "head")
 
 
 async def _check_db_connection() -> None:
@@ -61,7 +66,9 @@ async def wait_for_db() -> None:
         try:
             await _check_db_connection()
         except Exception as exc:
-            print(f"Database not ready ({attempt + 1}/{DB_CONNECT_RETRIES}): {exc}")
+            logger.warning(
+                "Database not ready (%d/%d): %s", attempt + 1, DB_CONNECT_RETRIES, exc
+            )
             await asyncio.sleep(DB_CONNECT_RETRY_DELAY_SECONDS)
             continue
         await asyncio.to_thread(_run_migrations_sync)

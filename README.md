@@ -39,6 +39,7 @@ DB_PORT=YOUR_DATABASE_PORT
 # ----------------------------
 API_PORT=YOUR_API_PORT
 INGEST_TRIGGER_TOKEN=YOUR_INGEST_TRIGGER_TOKEN
+LOG_LEVEL=INFO                                      # DEBUG for troubleshooting
 
 # ----------------------------
 # TNL settings
@@ -63,6 +64,15 @@ TNL_BENCHMARK_EXCLUDE=[]
 # (empty = no timeout).
 TNL_BENCHMARK_TIMEOUT_SECONDS=3600
 ```
+
+## Logs and raw output
+
+- Every ingest run logs to stderr and to `<WORKSPACE_PATH>/logs/ingest-<UTC time>.log`.
+  `LOG_LEVEL=DEBUG` in `.env` adds the runner commands and configs, hashes and row
+  counts; the default `INFO` shows the main steps only.
+- The raw output of every executed benchmark (`.log`, `.metadata.json` and the runner
+  config it ran with) is kept in `<WORKSPACE_PATH>/archive/<UTC time>-<TNL commit>/`,
+  so that runs can be parsed again after the parser or the schema changes.
 
 ## Tests
 

@@ -136,6 +136,25 @@ class TestRunBenchmarks:
 
         assert [name for name, _ in runner.calls] == ["foo"]
 
+    def test_raw_output_and_runner_config_are_archived(
+        self, bin_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_binary(bin_dir, "tnl-benchmark-blas")
+        monkeypatch.setattr(ing, "run_command", FakeRunner())
+        archive_dir = tmp_path / "archive"
+
+        list(ing.run_benchmarks(execute=True, archive_dir=archive_dir))
+
+        assert sorted(path.name for path in archive_dir.iterdir()) == [
+            "tnl-benchmark-blas.log",
+            "tnl-benchmark-blas.metadata.json",
+            "tnl-benchmark-blas.runner-config.json",
+        ]
+        runner_config = json.loads(
+            (archive_dir / "tnl-benchmark-blas.runner-config.json").read_text()
+        )
+        assert runner_config["benchmarks"]["blas"]["params"]["precision"] == "double"
+
 
 class TestBenchmarkSelection:
     @pytest.fixture(autouse=True)

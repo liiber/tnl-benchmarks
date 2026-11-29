@@ -1,7 +1,9 @@
 import contextlib
 import fnmatch
 import json
+import logging
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -40,7 +42,7 @@ from src.models.benchmarks import (
     BenchmarkRun,
 )
 from src.types import CommitHash, RunHash
-from src.utils import Logger, utcnow
+from src.utils import utcnow
 
 TNL_BENCHMARKS_BUILD_OUTPUT_DIR = f"{TNL_REPO_PATH}/build/bin"
 BENCHMARK_METADATA_FILE_SUFFIX = ".metadata.json"
@@ -48,6 +50,8 @@ BENCHMARK_LOG_FILE_SUFFIX = ".log"
 BENCHMARK_CONFIG_FILE = "benchmarks.toml"
 TNL_BENCHMARK_PREFIX = "tnl-benchmark-"
 TNL_RUNNER_SCRIPT = f"{TNL_REPO_PATH}/src/Tools/tnl-run-benchmarks.py"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,15 +88,24 @@ def _discover_benchmark_binaries() -> list[str]:
     # name starts with the prefix.
     bin_dir = Path(TNL_BENCHMARKS_BUILD_OUTPUT_DIR)
     if not bin_dir.is_dir():
+        logger.warning("Benchmark directory %s does not exist", bin_dir)
         return []
-    return sorted(
+    found = sorted(
         path.name
         for path in bin_dir.iterdir()
         if path.name.startswith(TNL_BENCHMARK_PREFIX)
         and path.is_file()
         and os.access(path, os.X_OK)
-        and _is_selected(path.name.removeprefix(TNL_BENCHMARK_PREFIX))
     )
+    selected = [
+        name for name in found if _is_selected(name.removeprefix(TNL_BENCHMARK_PREFIX))
+    ]
+    logger.info(
+        "Found %d benchmarks in %s, %d selected", len(found), bin_dir, len(selected)
+    )
+    logger.debug("Selected benchmarks: %s", selected)
+    logger.debug("Not selected: %s", sorted(set(found) - set(selected)))
+    return selected
 
 
 def _output_file_paths(benchmark_name: str) -> tuple[str, str]:
@@ -106,45 +119,51 @@ def _output_file_paths(benchmark_name: str) -> tuple[str, str]:
 def _existing_output_paths(benchmark_name: str) -> tuple[str, str] | None:
     metadata_path, log_path = _output_file_paths(benchmark_name)
     if not os.path.exists(metadata_path) or not os.path.exists(log_path):
-        Logger.warning(f">> Missing output files for {benchmark_name}, skipping")
+        logger.warning("Missing output files for %s, skipping", benchmark_name)
         return None
     return metadata_path, log_path
 
 
-def _run_with_tnl_runner(
-    benchmark_name: str, base_config: RunnerConfig, log_path: str
-) -> None:
-    runner_name = benchmark_name.removeprefix(TNL_BENCHMARK_PREFIX)
+def _run_with_tnl_runner(runner_name: str, config: RunnerConfig) -> None:
     with tempfile.TemporaryDirectory() as config_dir:
         # JSON is valid YAML, which the runner reads without us depending on PyYAML.
         config_path = os.path.join(config_dir, "benchmarks.yaml")
         with open(config_path, "w") as config_file:
-            config = base_config.for_single_benchmark(
-                runner_name, TNL_BENCHMARKS_BUILD_OUTPUT_DIR, log_path
-            )
             json.dump(config.to_runner_json(), config_file)
-        run_command(
-            [
-                "uv",
-                "run",
-                "--script",
-                TNL_RUNNER_SCRIPT,
-                "--config",
-                config_path,
-                "--benchmark",
-                runner_name,
-                "--continue-on-error",
-            ],
-            timeout=ENV.TNL_BENCHMARK_TIMEOUT_SECONDS,
-        )
+        command = [
+            "uv",
+            "run",
+            "--script",
+            TNL_RUNNER_SCRIPT,
+            "--config",
+            config_path,
+            "--benchmark",
+            runner_name,
+            "--continue-on-error",
+        ]
+        logger.debug("Runner config: %s", json.dumps(config.to_runner_json()))
+        run_command(command, timeout=ENV.TNL_BENCHMARK_TIMEOUT_SECONDS)
+
+
+def _archive(output: BenchmarkOutput, config: RunnerConfig, archive_dir: Path) -> None:
+    """Keep the raw output of every run, so that it can be parsed again later."""
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(output.log_path, archive_dir)
+    shutil.copy2(output.metadata_path, archive_dir)
+    runner_config_path = archive_dir / f"{output.benchmark_name}.runner-config.json"
+    runner_config_path.write_text(json.dumps(config.to_runner_json(), indent=2))
+    logger.debug("Archived the output of %s in %s", output.benchmark_name, archive_dir)
 
 
 def _execute_benchmark(
-    benchmark_name: str, base_config: RunnerConfig
+    benchmark_name: str, base_config: RunnerConfig, archive_dir: Path | None
 ) -> BenchmarkOutput | None:
     timeout = ENV.TNL_BENCHMARK_TIMEOUT_SECONDS
-    timeout_str = f" (timeout={timeout}s)" if timeout else ""
-    Logger.info(f">> Running: {benchmark_name}{timeout_str}")
+    logger.info(
+        "Running %s (timeout: %s)",
+        benchmark_name,
+        f"{timeout} s" if timeout else "none",
+    )
 
     # A benchmark that is skipped or crashes before writing would otherwise leave the
     # output of an earlier run behind, which would then be stored as a new run.
@@ -153,14 +172,23 @@ def _execute_benchmark(
             os.remove(stale_path)
 
     _, log_path = _output_file_paths(benchmark_name)
+    runner_name = benchmark_name.removeprefix(TNL_BENCHMARK_PREFIX)
+    config = base_config.for_single_benchmark(
+        runner_name, TNL_BENCHMARKS_BUILD_OUTPUT_DIR, log_path
+    )
     start_time = utcnow()
     try:
-        _run_with_tnl_runner(benchmark_name, base_config, log_path)
+        _run_with_tnl_runner(runner_name, config)
     except subprocess.TimeoutExpired:
-        Logger.warning(f">> Timed out after {timeout}s: {benchmark_name}, skipping")
+        logger.warning("%s timed out after %s s, skipping", benchmark_name, timeout)
         return None
     except Exception as exc:
-        Logger.error(f">> Failed: {benchmark_name}: {exc}")
+        logger.error(
+            "%s failed: %s",
+            benchmark_name,
+            exc,
+            exc_info=logger.isEnabledFor(logging.DEBUG),
+        )
         return None
     end_time = utcnow()
 
@@ -168,7 +196,7 @@ def _execute_benchmark(
     if paths is None:
         return None
     metadata_path, log_path = paths
-    return BenchmarkOutput(
+    output = BenchmarkOutput(
         benchmark_name=benchmark_name,
         metadata_path=metadata_path,
         log_path=log_path,
@@ -176,10 +204,14 @@ def _execute_benchmark(
         end_time=end_time,
         duration=(end_time - start_time).total_seconds(),
     )
+    logger.info("%s finished in %.1f s", benchmark_name, output.duration)
+    if archive_dir is not None:
+        _archive(output, config, archive_dir)
+    return output
 
 
 def _collect_existing_output(benchmark_name: str) -> BenchmarkOutput | None:
-    Logger.info(f">> Collecting existing results: {benchmark_name}")
+    logger.info("Collecting existing results of %s", benchmark_name)
     paths = _existing_output_paths(benchmark_name)
     if paths is None:
         return None
@@ -199,14 +231,16 @@ def _collect_existing_output(benchmark_name: str) -> BenchmarkOutput | None:
     )
 
 
-def run_benchmarks(execute: bool = True) -> Iterator[BenchmarkOutput]:
+def run_benchmarks(
+    execute: bool = True, archive_dir: Path | None = None
+) -> Iterator[BenchmarkOutput]:
     """Yield each benchmark's output as soon as it is available, so it can be stored
     before the next (possibly hours long) benchmark starts."""
     base_config = _load_benchmark_config() if execute else RunnerConfig()
 
     for benchmark_name in _discover_benchmark_binaries():
         if execute:
-            output = _execute_benchmark(benchmark_name, base_config)
+            output = _execute_benchmark(benchmark_name, base_config, archive_dir)
         else:
             output = _collect_existing_output(benchmark_name)
         if output is not None:
@@ -216,17 +250,27 @@ def run_benchmarks(execute: bool = True) -> Iterator[BenchmarkOutput]:
 def _measured_rows(output: BenchmarkOutput) -> list[ParsedRow]:
     parsed = parse_log(output.log_path)
     for skipped in parsed.skipped:
-        Logger.warning(
-            f">> [{output.benchmark_name}] {os.path.basename(output.log_path)}"
-            f":{skipped.line_number} skipped: {skipped.reason}"
+        logger.warning(
+            "[%s] %s:%d skipped: %s",
+            output.benchmark_name,
+            os.path.basename(output.log_path),
+            skipped.line_number,
+            skipped.reason,
         )
 
     rows = [row for row in parsed.rows if row.operation is not None]
     if len(rows) < len(parsed.rows):
-        Logger.warning(
-            f">> [{output.benchmark_name}] {len(parsed.rows) - len(rows)} rows "
-            "without an operation name skipped"
+        logger.warning(
+            "[%s] %d rows without an operation name skipped",
+            output.benchmark_name,
+            len(parsed.rows) - len(rows),
         )
+    logger.debug(
+        "[%s] %d measured rows, %d lines skipped",
+        output.benchmark_name,
+        len(rows),
+        len(parsed.skipped),
+    )
     return rows
 
 
@@ -305,18 +349,26 @@ async def _store_run(
     return True
 
 
-async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> None:
+async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> bool:
+    """Store one benchmark's run; returns whether a new run was stored."""
     name = output.benchmark_name
     rows = _measured_rows(output)
     if len(rows) == 0:
-        Logger.warning(f">> [{name}] No operations found, skipping")
-        return
+        logger.warning("[%s] No operations found, skipping", name)
+        return False
 
     machine_info = parse_machine_info(parse_metadata(output.metadata_path))
     run_hash = compute_run_hash(
         commit_hash, machine_info.machine_hash, name, [output.log_path]
     )
-    Logger.info(f">> [{name}] commit={commit_hash[:8]} run_hash={run_hash[:8]}")
+    logger.debug(
+        "[%s] commit=%s machine=%s (%s) run_hash=%s",
+        name,
+        commit_hash,
+        machine_info.host_name,
+        machine_info.machine_hash,
+        run_hash,
+    )
 
     try:
         async with async_session() as session, session.begin():
@@ -324,13 +376,14 @@ async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> No
                 session, output, rows, machine_info, run_hash, commit_hash
             )
     except IntegrityError:
-        Logger.error(f">> [{name}] Duplicate detected (race condition)")
-        return
+        logger.error("[%s] Duplicate detected (race condition)", name)
+        return False
 
     if stored:
-        Logger.success(f">> [{name}] Ingest completed")
+        logger.info("[%s] Stored %d results", name, len(rows))
     else:
-        Logger.warning(f">> [{name}] Run already exists, skipping")
+        logger.warning("[%s] Run already exists, skipping", name)
+    return stored
 
 
 def _exit_on_sigterm(signum: int, _frame: FrameType | None) -> None:
@@ -346,24 +399,34 @@ async def benchmark_ingest_runner(
     os.makedirs(WORKSPACE_PATH, exist_ok=True)
 
     if not execute_benchmarks:
-        Logger.error("=" * 64)
-        Logger.error(">> DANGER: running in --no-rebuild mode.")
-        Logger.error(">> Benchmarks are NOT executed. Existing .log/.metadata.json")
-        Logger.error(">> files on disk are ingested as-is, so the data may be STALE")
-        Logger.error(
-            ">> or from a previous commit/build. Do NOT use for fresh results."
+        logger.warning(
+            "--no-rebuild: benchmarks are NOT executed. The .log/.metadata.json files "
+            "on disk are ingested as they are, so the data may be stale or from an "
+            "earlier commit or build. Do not use it for fresh results."
         )
-        Logger.error("=" * 64)
 
     if prepare_sources:
         git_clone_or_pull()
         build_tnl()
 
     commit_hash = get_git_commit_hash()
-    ingested_any = False
-    for output in run_benchmarks(execute=execute_benchmarks):
-        await ingest_results(output, commit_hash)
-        ingested_any = True
+    archive_dir = (
+        Path(WORKSPACE_PATH)
+        / "archive"
+        / f"{utcnow():%Y%m%dT%H%M%SZ}-{commit_hash[:12]}"
+        if execute_benchmarks
+        else None
+    )
+    logger.info("TNL commit %s, raw output archived in %s", commit_hash, archive_dir)
 
-    if not ingested_any:
-        Logger.warning(">> No benchmark results found")
+    stored = skipped = 0
+    for output in run_benchmarks(execute=execute_benchmarks, archive_dir=archive_dir):
+        if await ingest_results(output, commit_hash):
+            stored += 1
+        else:
+            skipped += 1
+
+    if stored + skipped == 0:
+        logger.warning("No benchmark results found")
+    else:
+        logger.info("Stored %d new runs, skipped %d", stored, skipped)
