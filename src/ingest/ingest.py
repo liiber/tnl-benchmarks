@@ -4,12 +4,10 @@ import os
 import signal
 import subprocess
 import tempfile
-import tomllib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from types import FrameType
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +17,7 @@ from src.database import async_session
 from src.environment import ENV
 from src.ingest.mappers import MachineInfo, parse_machine_info
 from src.ingest.parsers import ParsedRow, parse_log, parse_metadata
+from src.ingest.runner_config import RunnerConfig, load_runner_config
 from src.ingest.utils import (
     TNL_REPO_PATH,
     TNL_REPO_URL,
@@ -59,32 +58,13 @@ class BenchmarkOutput:
     duration: float | None
 
 
-def _load_benchmark_config() -> dict[str, Any]:
+def _load_benchmark_config() -> RunnerConfig:
     if not os.path.exists(BENCHMARK_CONFIG_FILE):
         raise FileNotFoundError(
             f"{BENCHMARK_CONFIG_FILE} not found in {os.getcwd()}; "
             "without it every benchmark would silently run with TNL defaults."
         )
-    with open(BENCHMARK_CONFIG_FILE, "rb") as f:
-        return tomllib.load(f)
-
-
-def _runner_config(
-    base_config: Mapping[str, Any], runner_name: str, log_path: str
-) -> dict[str, Any]:
-    # Only the selected benchmark's entry: the runner warns about every configured
-    # benchmark that was not built, even when it runs just one of them.
-    benchmark = base_config.get("benchmarks", {}).get(runner_name, {})
-    benchmarks = {runner_name: {**benchmark, "log_file": log_path}}
-    return {
-        **base_config,
-        "common": {
-            **base_config.get("common", {}),
-            "bin_dir": TNL_BENCHMARKS_BUILD_OUTPUT_DIR,
-            "output_mode": "overwrite",
-        },
-        "benchmarks": benchmarks,
-    }
+    return load_runner_config(BENCHMARK_CONFIG_FILE)
 
 
 def _discover_benchmark_binaries() -> list[str]:
@@ -116,14 +96,17 @@ def _existing_output_paths(benchmark_name: str) -> tuple[str, str] | None:
 
 
 def _run_with_tnl_runner(
-    benchmark_name: str, base_config: Mapping[str, Any], log_path: str
+    benchmark_name: str, base_config: RunnerConfig, log_path: str
 ) -> None:
     runner_name = benchmark_name.removeprefix(TNL_BENCHMARK_PREFIX)
     with tempfile.TemporaryDirectory() as config_dir:
         # JSON is valid YAML, which the runner reads without us depending on PyYAML.
         config_path = os.path.join(config_dir, "benchmarks.yaml")
         with open(config_path, "w") as config_file:
-            json.dump(_runner_config(base_config, runner_name, log_path), config_file)
+            config = base_config.for_single_benchmark(
+                runner_name, TNL_BENCHMARKS_BUILD_OUTPUT_DIR, log_path
+            )
+            json.dump(config.to_runner_json(), config_file)
         run_command(
             [
                 "uv",
@@ -141,7 +124,7 @@ def _run_with_tnl_runner(
 
 
 def _execute_benchmark(
-    benchmark_name: str, base_config: Mapping[str, Any]
+    benchmark_name: str, base_config: RunnerConfig
 ) -> BenchmarkOutput | None:
     timeout = ENV.TNL_BENCHMARK_TIMEOUT_SECONDS
     timeout_str = f" (timeout={timeout}s)" if timeout else ""
@@ -203,7 +186,7 @@ def _collect_existing_output(benchmark_name: str) -> BenchmarkOutput | None:
 def run_benchmarks(execute: bool = True) -> Iterator[BenchmarkOutput]:
     """Yield each benchmark's output as soon as it is available, so it can be stored
     before the next (possibly hours long) benchmark starts."""
-    base_config = _load_benchmark_config() if execute else {}
+    base_config = _load_benchmark_config() if execute else RunnerConfig()
 
     for benchmark_name in _discover_benchmark_binaries():
         if execute:

@@ -1,25 +1,18 @@
 import json
-import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 import src.ingest.ingest as ing
-
-# Keys accepted by TNL's runner (CommonConfig and BenchmarkConfig in
-# src/Tools/tnl-run-benchmarks.py); it rejects any other key.
-RUNNER_COMMON_KEYS = {
-    "bin_dir",
-    "benchmark_prefix",
-    "output_mode",
-    "verbose",
-    "loops",
-    "params",
-    "env",
-}
-RUNNER_BENCHMARK_KEYS = {"executable", "log_file", "command_prefix", "params", "env"}
+from src.ingest.runner_config import (
+    RunnerBenchmark,
+    RunnerCommon,
+    RunnerConfig,
+    load_runner_config,
+)
 
 
 def _make_binary(dir_path: Path, name: str) -> None:
@@ -151,30 +144,41 @@ class TestBenchmarkConfig:
         with pytest.raises(FileNotFoundError):
             ing._load_benchmark_config()
 
-    def test_runner_config_keeps_params_and_sets_the_log_file(self) -> None:
-        base: Mapping[str, Any] = {
-            "common": {"loops": 5},
+    def test_project_config_is_valid(self) -> None:
+        config = ing._load_benchmark_config()
+
+        assert config.benchmarks["blas"].params == {
+            "precision": "double",
+            "min-size": 100000,
+            "max-size": 10000000,
+        }
+
+    def test_typo_in_the_config_is_rejected(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "benchmarks.toml"
+        config_path.write_text("[benchmarks.blas]\nparms = { precision = 'double' }\n")
+
+        with pytest.raises(ValidationError):
+            load_runner_config(str(config_path))
+
+    def test_single_benchmark_config_keeps_params_and_sets_the_log_file(self) -> None:
+        base = RunnerConfig(
+            common=RunnerCommon(loops=5),
+            benchmarks={
+                "sort": RunnerBenchmark(params={"size": 1024}),
+                "blas": RunnerBenchmark(params={"precision": "double"}),
+            },
+        )
+
+        config = base.for_single_benchmark(
+            "sort", "/build/bin", "/logs/tnl-benchmark-sort.log"
+        )
+
+        assert config.to_runner_json() == {
+            "common": {"bin_dir": "/build/bin", "output_mode": "overwrite", "loops": 5},
             "benchmarks": {
-                "sort": {"params": {"size": 1024}},
-                "blas": {"params": {"precision": "double"}},
+                "sort": {
+                    "params": {"size": 1024},
+                    "log_file": "/logs/tnl-benchmark-sort.log",
+                }
             },
         }
-
-        config = ing._runner_config(base, "sort", "/logs/tnl-benchmark-sort.log")
-
-        assert config["common"]["loops"] == 5
-        assert config["benchmarks"] == {
-            "sort": {
-                "params": {"size": 1024},
-                "log_file": "/logs/tnl-benchmark-sort.log",
-            }
-        }
-
-    def test_project_config_matches_the_runner_schema(self) -> None:
-        with open(ing.BENCHMARK_CONFIG_FILE, "rb") as config_file:
-            config = tomllib.load(config_file)
-
-        assert set(config) <= {"common", "benchmarks"}
-        assert set(config["common"]) <= RUNNER_COMMON_KEYS
-        for name, benchmark in config["benchmarks"].items():
-            assert set(benchmark) <= RUNNER_BENCHMARK_KEYS, name
