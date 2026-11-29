@@ -43,5 +43,41 @@ jobs:
       - name: 🧠 Type check
         run: uv run --frozen mypy
 
-      - name: 🧪 Test
-        run: uv run --frozen pytest
+      - name: 🧪 Unit tests
+        run: uv run --frozen pytest --ignore=tests/integration
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Throwaway PostgreSQL; the credentials match the test defaults in tests/conftest.py.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+
+      - name: ⚡️ Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: 📦 Install dependencies
+        run: uv sync --locked
+
+      - name: 🐘 Integration tests
+        run: uv run --frozen pytest tests/integration

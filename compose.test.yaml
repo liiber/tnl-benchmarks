@@ -1,0 +1,15 @@
+# Throwaway PostgreSQL for the integration tests (tests/integration):
+#   docker compose -f compose.test.yaml up -d
+#   DB_PORT=5433 uv run pytest
+# Without it the integration tests are skipped locally; in CI they are required.
+services:
+  test-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data

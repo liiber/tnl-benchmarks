@@ -63,3 +63,16 @@ TNL_BENCHMARK_EXCLUDE=[]
 # (empty = no timeout).
 TNL_BENCHMARK_TIMEOUT_SECONDS=3600
 ```
+
+## Tests
+
+```bash
+uv run pytest                                  # unit tests; integration tests are skipped
+docker compose -f compose.test.yaml up -d      # throwaway PostgreSQL on port 5433
+DB_PORT=5433 uv run pytest                     # unit + integration tests
+docker compose -f compose.test.yaml down
+```
+
+The integration tests (`tests/integration`) run the migrations, the ingest and the API
+against a real PostgreSQL and recreate the schema for every test. Without a reachable
+database they are skipped locally; in CI they run in their own job and must pass.
