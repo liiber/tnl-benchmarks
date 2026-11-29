@@ -2,9 +2,9 @@ import json
 import os
 import shlex
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,15 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import async_session
 from src.environment import ENV
-from src.ingest.converters import Scalar
-from src.ingest.mappers import build_machine_fields
+from src.ingest.mappers import MachineInfo, parse_machine_info
 from src.ingest.parsers import ParsedRow, parse_log, parse_metadata
 from src.ingest.utils import (
     TNL_REPO_PATH,
     TNL_REPO_URL,
     WORKSPACE_PATH,
     build_tnl,
-    compute_machine_hash,
     compute_run_hash,
     get_git_commit_hash,
     get_or_create,
@@ -35,6 +33,7 @@ from src.models.benchmarks import (
     BenchmarkResultMetadata,
     BenchmarkRun,
 )
+from src.types import CommitHash, RunHash
 from src.utils import Logger, utcnow
 
 TNL_BENCHMARKS_BUILD_OUTPUT_DIR = f"{TNL_REPO_PATH}/build/bin"
@@ -43,7 +42,8 @@ BENCHMARK_LOG_FILE_SUFFIX = ".log"
 BENCHMARK_ARGS_FILE = "benchmark-args.json"
 
 
-class BenchmarkOutput(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class BenchmarkOutput:
     benchmark_name: str
     metadata_path: str
     log_path: str
@@ -182,7 +182,7 @@ def _measured_rows(output: BenchmarkOutput) -> list[ParsedRow]:
             f":{skipped.line_number} skipped: {skipped.reason}"
         )
 
-    rows = [row for row in parsed.rows if row["operation"] is not None]
+    rows = [row for row in parsed.rows if row.operation is not None]
     if len(rows) < len(parsed.rows):
         Logger.warning(
             f">> [{output.benchmark_name}] {len(parsed.rows) - len(rows)} rows "
@@ -191,13 +191,30 @@ def _measured_rows(output: BenchmarkOutput) -> list[ParsedRow]:
     return rows
 
 
+async def _get_or_create_machine(
+    session: AsyncSession, machine_info: MachineInfo
+) -> BenchmarkMachine:
+    machine_hash = machine_info.machine_hash
+    existing = await session.execute(
+        select(BenchmarkMachine).where(BenchmarkMachine.machine_hash == machine_hash)
+    )
+    machine = existing.scalar_one_or_none()
+    if machine is not None:
+        return machine
+
+    machine = BenchmarkMachine(machine_hash=machine_hash, **asdict(machine_info))
+    session.add(machine)
+    await session.flush()
+    return machine
+
+
 async def _store_run(
     session: AsyncSession,
     output: BenchmarkOutput,
     rows: Sequence[ParsedRow],
-    machine_fields: Mapping[str, Scalar],
-    run_hash: str,
-    commit_hash: str,
+    machine_info: MachineInfo,
+    run_hash: RunHash,
+    commit_hash: CommitHash,
 ) -> bool:
     existing = await session.execute(
         select(BenchmarkRun).where(BenchmarkRun.run_hash == run_hash)
@@ -208,12 +225,7 @@ async def _store_run(
     benchmark = await get_or_create(
         session, Benchmark, benchmark_name=output.benchmark_name
     )
-    machine = await get_or_create(
-        session,
-        BenchmarkMachine,
-        machine_hash=compute_machine_hash(machine_fields),
-        defaults=machine_fields,
-    )
+    machine = await _get_or_create_machine(session, machine_info)
     run = BenchmarkRun(
         benchmark_id=benchmark.id,
         machine_id=machine.id,
@@ -229,7 +241,7 @@ async def _store_run(
 
     operations: dict[str, BenchmarkOperation] = {}
     for row in rows:
-        operation_name = row["operation"]
+        operation_name = row.operation
         assert operation_name is not None
         if operation_name not in operations:
             operations[operation_name] = await get_or_create(
@@ -243,34 +255,34 @@ async def _store_run(
             BenchmarkResult(
                 operation_id=operations[operation_name].id,
                 run_id=run.id,
-                **row["metrics"],
-                extra_values=row["extra_values"],
+                **asdict(row.metrics),
+                extra_values=dict(row.extra_values),
                 metadata_entries=[
                     BenchmarkResultMetadata(key=key, value=value)
-                    for key, value in row["metadata"].items()
+                    for key, value in row.metadata.items()
                 ],
             )
         )
     return True
 
 
-async def ingest_results(output: BenchmarkOutput, commit_hash: str) -> None:
+async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> None:
     name = output.benchmark_name
     rows = _measured_rows(output)
     if len(rows) == 0:
         Logger.warning(f">> [{name}] No operations found, skipping")
         return
 
-    machine_fields = build_machine_fields(parse_metadata(output.metadata_path))
+    machine_info = parse_machine_info(parse_metadata(output.metadata_path))
     run_hash = compute_run_hash(
-        commit_hash, compute_machine_hash(machine_fields), name, [output.log_path]
+        commit_hash, machine_info.machine_hash, name, [output.log_path]
     )
     Logger.info(f">> [{name}] commit={commit_hash[:8]} run_hash={run_hash[:8]}")
 
     try:
         async with async_session() as session, session.begin():
             stored = await _store_run(
-                session, output, rows, machine_fields, run_hash, commit_hash
+                session, output, rows, machine_info, run_hash, commit_hash
             )
     except IntegrityError:
         Logger.error(f">> [{name}] Duplicate detected (race condition)")

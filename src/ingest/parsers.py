@@ -1,6 +1,6 @@
 import json
-from collections.abc import Mapping
-from typing import NamedTuple, TypedDict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from src.ingest.converters import (
     Scalar,
@@ -46,7 +46,8 @@ _EXTRA_VALUE_KEY_PREFIX = "Diff."
 _OPERATION_KEYS = ("operation", "function", "performer")
 
 
-class ParsedMetrics(TypedDict):
+@dataclass(frozen=True, slots=True)
+class ParsedMetrics:
     time: float
     time_median: float | None
     stddev: float | None
@@ -61,21 +62,24 @@ class ParsedMetrics(TypedDict):
     ops_per_loop: int | None
 
 
-class ParsedRow(TypedDict):
+@dataclass(frozen=True, slots=True)
+class ParsedRow:
     operation: str | None
     metrics: ParsedMetrics
-    metadata: dict[str, str | None]
-    extra_values: dict[str, str | None]
+    metadata: Mapping[str, str | None]
+    extra_values: Mapping[str, str | None]
 
 
-class SkippedLine(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class SkippedLine:
     line_number: int
     reason: str
 
 
-class ParsedLog(NamedTuple):
-    rows: list[ParsedRow]
-    skipped: list[SkippedLine]
+@dataclass(frozen=True, slots=True)
+class ParsedLog:
+    rows: Sequence[ParsedRow]
+    skipped: Sequence[SkippedLine]
 
 
 def _is_extra_value_key(key: str) -> bool:

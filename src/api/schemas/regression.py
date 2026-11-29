@@ -2,18 +2,20 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.types import RunId
+
 
 class RegressionBaselineUpsertRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    baseline_run_id: int = Field(alias="baselineRunId", ge=1)
+    baseline_run_id: RunId = Field(alias="baselineRunId", ge=1)
 
 
 class RegressionBaselineResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     benchmark: str
-    baseline_run_id: int = Field(alias="baselineRunId")
+    baseline_run_id: RunId = Field(alias="baselineRunId")
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
 
@@ -21,8 +23,8 @@ class RegressionBaselineResponse(BaseModel):
 class RegressionCompareRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    baseline_run_id: int | None = Field(default=None, alias="baselineRunId", ge=1)
-    target_run_id: int | None = Field(default=None, alias="targetRunId", ge=1)
+    baseline_run_id: RunId | None = Field(default=None, alias="baselineRunId", ge=1)
+    target_run_id: RunId | None = Field(default=None, alias="targetRunId", ge=1)
     benchmarks: list[str] | None = None
     operations: list[str] | None = None
     performers: list[str] | None = None
@@ -38,8 +40,8 @@ class RegressionItemResponse(BaseModel):
     benchmark: str
     operation: str
     metadata: dict[str, str | None]
-    baseline_run_id: int = Field(alias="baselineRunId")
-    target_run_id: int = Field(alias="targetRunId")
+    baseline_run_id: RunId = Field(alias="baselineRunId")
+    target_run_id: RunId = Field(alias="targetRunId")
     baseline_time: float = Field(alias="baselineTime")
     target_time: float = Field(alias="targetTime")
     time_change_pct: float | None = Field(alias="timeChangePct")
@@ -51,8 +53,8 @@ class RegressionRunSummary(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     benchmark: str
-    baseline_run_id: int = Field(alias="baselineRunId")
-    target_run_id: int = Field(alias="targetRunId")
+    baseline_run_id: RunId = Field(alias="baselineRunId")
+    target_run_id: RunId = Field(alias="targetRunId")
     compared_items: int = Field(alias="comparedItems")
     regressions: int
     improvements: int

@@ -1,5 +1,4 @@
 import hashlib
-import json
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -10,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.database import Base
 from src.environment import ENV
 from src.ingest.converters import Scalar
+from src.types import CommitHash, MachineHash, RunHash
 from src.utils import Logger
 
 WORKSPACE_PATH = ENV.WORKSPACE_PATH
@@ -38,7 +38,7 @@ def git_clone_or_pull() -> None:
         Logger.success(">> Repository updated")
 
 
-def get_git_commit_hash() -> str:
+def get_git_commit_hash() -> CommitHash:
     result = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=TNL_REPO_PATH,
@@ -46,7 +46,7 @@ def get_git_commit_hash() -> str:
         text=True,
         check=True,
     )
-    return result.stdout.strip()
+    return CommitHash(result.stdout.strip())
 
 
 def _write_tnl_env() -> None:
@@ -81,50 +81,33 @@ def build_tnl() -> None:
     Logger.success(">> Build completed")
 
 
-def compute_machine_hash(machine_fields: Mapping[str, Scalar]) -> str:
-    # Must stay identical to _machine_hash in alembic/versions/0002_lossless_values.py.
-    identity = [
-        machine_fields["cpu_model_name"],
-        machine_fields["cpu_cores"],
-        machine_fields["gpu_name"],
-        machine_fields["gpu_cuda_cores"],
-        machine_fields["host_name"],
-    ]
-    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-
-
 def compute_run_hash(
-    commit_hash: str,
-    machine_hash: str,
+    commit_hash: CommitHash,
+    machine_hash: MachineHash,
     benchmark_name: str,
     log_paths: Sequence[str],
-) -> str:
+) -> RunHash:
     """Identify a run by what it measured: re-ingesting the same log files yields the
     same hash, while running the same commit again produces new logs and a new run."""
     digest = hashlib.sha256(f"{commit_hash}:{machine_hash}:{benchmark_name}".encode())
     for log_path in sorted(log_paths):
         with open(log_path, "rb") as log_file:
             digest.update(hashlib.sha256(log_file.read()).digest())
-    return digest.hexdigest()
+    return RunHash(digest.hexdigest())
 
 
 async def get_or_create[M: Base](
     session: AsyncSession,
     model: type[M],
-    defaults: Mapping[str, Scalar] | None = None,
     **kwargs: Scalar,
 ) -> M:
     result = await session.execute(select(model).filter_by(**kwargs))
     instance = result.scalar_one_or_none()
 
-    if instance:
+    if instance is not None:
         return instance
 
-    params = {**kwargs}
-    if defaults:
-        params.update(defaults)
-
-    instance = model(**params)
+    instance = model(**kwargs)
     session.add(instance)
     await session.flush()
     return instance

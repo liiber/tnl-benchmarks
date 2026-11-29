@@ -18,6 +18,14 @@ def normalize_nullable(value: Scalar) -> Scalar:
     return value
 
 
+def convert_to_optional_str(value: Scalar) -> str | None:
+    normalized_value = normalize_nullable(value)
+    if normalized_value is None:
+        return None
+
+    return str(normalized_value)
+
+
 def convert_to_optional_float(value: Scalar) -> float | None:
     normalized_value = normalize_nullable(value)
     if normalized_value is None:

@@ -71,26 +71,26 @@ class TestParseLog:
 
     def test_parses_operation(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
-        assert rows[0]["operation"] == "copy (memcpy)"
+        assert rows[0].operation == "copy (memcpy)"
 
     def test_parses_time_as_float(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
-        assert rows[0]["metrics"]["time"] == pytest.approx(4.02291e-05)
+        assert rows[0].metrics.time == pytest.approx(4.02291e-05)
 
     def test_parses_bandwidth(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
-        assert rows[0]["metrics"]["bandwidth"] == pytest.approx(37.04075)
+        assert rows[0].metrics.bandwidth == pytest.approx(37.04075)
 
     def test_loops_parsed_as_int(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
-        assert rows[0]["metrics"]["loops"] == 10
+        assert rows[0].metrics.loops == 10
 
     def test_dimension_fields_in_metadata(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
-        assert rows[0]["metadata"]["precision"] == "double"
-        assert rows[0]["metadata"]["host allocator"] == "Host"
-        assert rows[0]["metadata"]["size"] == "100000"
-        assert rows[0]["metadata"]["performer"] == "CPU"
+        assert rows[0].metadata["precision"] == "double"
+        assert rows[0].metadata["host allocator"] == "Host"
+        assert rows[0].metadata["size"] == "100000"
+        assert rows[0].metadata["performer"] == "CPU"
 
     def test_skips_non_json_lines(self, tmp_path: Path) -> None:
         path = tmp_path / "mixed.log"
@@ -108,7 +108,7 @@ class TestParseLog:
         path = tmp_path / "new.log"
         path.write_text(json.dumps(row))
         rows = parse_log(str(path)).rows
-        assert rows[0]["metrics"]["stddev"] == pytest.approx(1.23e-06)
+        assert rows[0].metrics.stddev == pytest.approx(1.23e-06)
 
     def test_old_stddev_field_name_fallback(self, tmp_path: Path) -> None:
         row = {k: v for k, v in SAMPLE_LOG_ROWS[0].items() if k != "time_stddev"}
@@ -116,7 +116,7 @@ class TestParseLog:
         path = tmp_path / "old.log"
         path.write_text(json.dumps(row))
         rows = parse_log(str(path)).rows
-        assert rows[0]["metrics"]["stddev"] == pytest.approx(9.99e-07)
+        assert rows[0].metrics.stddev == pytest.approx(9.99e-07)
 
     def test_no_operation_row_still_parsed(self, tmp_path: Path) -> None:
         row = {
@@ -129,8 +129,8 @@ class TestParseLog:
         path.write_text(json.dumps(row))
         rows = parse_log(str(path)).rows
         assert len(rows) == 1
-        assert rows[0]["operation"] is None
-        assert rows[0]["metadata"]["size"] == "1000"
+        assert rows[0].operation is None
+        assert rows[0].metadata["size"] == "1000"
 
 
 class TestParseMetadata:
@@ -181,32 +181,32 @@ class TestOperationResolution:
 
     def test_operation_field_used_directly(self, tmp_path: Path) -> None:
         row = self._parse_one(tmp_path, SAMPLE_LOG_ROWS[0])
-        assert row["operation"] == "copy (memcpy)"
-        assert "operation" not in row["metadata"]
-        assert row["metadata"]["performer"] == "CPU"
+        assert row.operation == "copy (memcpy)"
+        assert "operation" not in row.metadata
+        assert row.metadata["performer"] == "CPU"
 
     def test_function_used_when_no_operation(self, tmp_path: Path) -> None:
         row = self._parse_one(tmp_path, SEGMENTS_ROW)
-        assert row["operation"] == "forElements"
-        assert "function" not in row["metadata"]
-        assert row["metadata"]["performer"] == "sequential"
-        assert row["metadata"]["segments type"] == "CSR"
+        assert row.operation == "forElements"
+        assert "function" not in row.metadata
+        assert row.metadata["performer"] == "sequential"
+        assert row.metadata["segments type"] == "CSR"
 
     def test_performer_used_when_no_operation_or_function(self, tmp_path: Path) -> None:
         row = self._parse_one(tmp_path, SORT_ROW)
-        assert row["operation"] == "STL sort"
-        assert "performer" not in row["metadata"]
-        assert row["metadata"]["device"] == "host"
-        assert row["metadata"]["distribution"] == "random"
+        assert row.operation == "STL sort"
+        assert "performer" not in row.metadata
+        assert row.metadata["device"] == "host"
+        assert row.metadata["distribution"] == "random"
 
     def test_ratio_metrics_excluded_from_metadata(self, tmp_path: Path) -> None:
         row = self._parse_one(tmp_path, SEGMENTS_ROW)
-        assert "cycles_stddev/cycles" not in row["metadata"]
-        assert "speedup" not in row["metadata"]
+        assert "cycles_stddev/cycles" not in row.metadata
+        assert "speedup" not in row.metadata
 
     def test_row_without_operation_fields_yields_none(self, tmp_path: Path) -> None:
         row = self._parse_one(tmp_path, {"size": "10", "time": "1.0", "loops": "5"})
-        assert row["operation"] is None
+        assert row.operation is None
 
 
 class TestLosslessParsing:
@@ -237,14 +237,12 @@ class TestLosslessParsing:
 
     def test_missing_stddev_is_none_not_zero(self, tmp_path: Path) -> None:
         (row,) = parse_log(self._write(tmp_path, json.dumps(SORT_ROW))).rows
-        assert row["metrics"]["stddev"] is None
-        assert row["metrics"]["stddev_time"] is None
+        assert row.metrics.stddev is None
+        assert row.metrics.stddev_time is None
 
     def test_relative_cycles_stddev_is_kept(self, tmp_path: Path) -> None:
         (row,) = parse_log(self._write(tmp_path, json.dumps(SORT_ROW))).rows
-        assert row["metrics"]["cpu_cycles_stddev_relative"] == pytest.approx(
-            9.502397e-03
-        )
+        assert row.metrics.cpu_cycles_stddev_relative == pytest.approx(9.502397e-03)
 
     def test_result_values_are_kept_out_of_metadata(self, tmp_path: Path) -> None:
         eigen_row = {
@@ -258,9 +256,9 @@ class TestLosslessParsing:
             "Diff.Max vs cuBLAS": "0.0e+00",
         }
         (row,) = parse_log(self._write(tmp_path, json.dumps(eigen_row))).rows
-        assert row["extra_values"] == {
+        assert row.extra_values == {
             "iterations": "42",
             "error": "1.0e-12",
             "Diff.Max vs cuBLAS": "0.0e+00",
         }
-        assert row["metadata"] == {"precision": "double", "performer": "TNL"}
+        assert row.metadata == {"precision": "double", "performer": "TNL"}

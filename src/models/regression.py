@@ -6,6 +6,7 @@ from sqlalchemy.sql import func
 
 from src.database import Base
 from src.models.benchmarks import BenchmarkRun
+from src.types import RunId
 
 
 class RegressionBaseline(Base):
@@ -13,7 +14,7 @@ class RegressionBaseline(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     benchmark_name: Mapped[str] = mapped_column(String(255), unique=True)
-    baseline_run_id: Mapped[int] = mapped_column(
+    baseline_run_id: Mapped[RunId] = mapped_column(
         Integer, ForeignKey("benchmark_run.id")
     )
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())

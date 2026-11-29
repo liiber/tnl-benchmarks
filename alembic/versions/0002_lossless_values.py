@@ -64,7 +64,7 @@ _ZERO_MEANT_MISSING = {
 }
 
 
-# Frozen copy of compute_machine_hash in src/ingest/utils.py.
+# Frozen copy of MachineInfo.machine_hash in src/ingest/mappers.py.
 def _machine_hash(
     cpu_model_name: str | None,
     cpu_cores: int | None,
