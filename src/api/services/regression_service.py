@@ -170,16 +170,19 @@ async def _get_baseline_run_id(session: AsyncSession, benchmark_name: str) -> in
 
 
 async def _get_latest_run_id(
-    session: AsyncSession, benchmark_name: str, exclude_run_id: int | None = None
+    session: AsyncSession,
+    benchmark_name: str,
+    machine_id: int,
+    exclude_run_id: int,
 ) -> int:
     stmt = (
         select(BenchmarkRun.id)
         .join(Benchmark, BenchmarkRun.benchmark_id == Benchmark.id)
         .where(Benchmark.benchmark_name == benchmark_name)
+        .where(BenchmarkRun.machine_id == machine_id)
+        .where(BenchmarkRun.id != exclude_run_id)
         .order_by(desc(BenchmarkRun.start_time))
     )
-    if exclude_run_id is not None:
-        stmt = stmt.where(BenchmarkRun.id != exclude_run_id)
     run_id = (await session.execute(stmt)).scalars().first()
     if run_id is None:
         raise HTTPException(
@@ -246,6 +249,32 @@ async def _fetch_run_metrics(
     ]
 
 
+async def _validate_target_run(
+    session: AsyncSession,
+    target_run_id: int,
+    benchmark_name: str,
+    baseline_run: BenchmarkRun,
+) -> None:
+    target_run = await _get_run(session, target_run_id)
+    target_benchmark_name = await _get_benchmark_name(session, target_run.benchmark_id)
+    if target_benchmark_name != benchmark_name:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Run {target_run_id} belongs to benchmark '{target_benchmark_name}', "
+                f"not '{benchmark_name}'."
+            ),
+        )
+    if target_run.machine_id != baseline_run.machine_id:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Runs {baseline_run.id} and {target_run_id} were measured on different "
+                "machines; their absolute times are not comparable."
+            ),
+        )
+
+
 async def _compare_benchmark(
     session: AsyncSession,
     benchmark_name: str,
@@ -260,11 +289,18 @@ async def _compare_benchmark(
     if baseline_run_id is None:
         baseline_run_id = await _get_baseline_run_id(session, benchmark_name)
 
+    baseline_run = await _get_run(session, baseline_run_id)
+
     target_run_id = request.target_run_id
     if target_run_id is None:
         target_run_id = await _get_latest_run_id(
-            session, benchmark_name, exclude_run_id=baseline_run_id
+            session,
+            benchmark_name,
+            machine_id=baseline_run.machine_id,
+            exclude_run_id=baseline_run_id,
         )
+    else:
+        await _validate_target_run(session, target_run_id, benchmark_name, baseline_run)
 
     baseline_rows = await _fetch_run_metrics(
         session,
