@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from src.ingest.formatting import (
+from src.ingest.converters import (
     Scalar,
     convert_int_to_optional_bool,
     convert_to_optional_float,

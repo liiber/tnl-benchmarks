@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import Base
 from src.environment import ENV
-from src.ingest.formatting import Scalar
+from src.ingest.converters import Scalar
 from src.utils import Logger
 
 WORKSPACE_PATH = ENV.WORKSPACE_PATH
