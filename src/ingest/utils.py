@@ -96,11 +96,16 @@ def compute_machine_hash(machine_fields: Mapping[str, Scalar]) -> str:
 def compute_run_hash(
     commit_hash: str,
     machine_hash: str,
-    run_started_at: str,
     benchmark_name: str,
+    log_paths: Sequence[str],
 ) -> str:
-    raw = f"{commit_hash}:{machine_hash}:{run_started_at}:{benchmark_name}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+    """Identify a run by what it measured: re-ingesting the same log files yields the
+    same hash, while running the same commit again produces new logs and a new run."""
+    digest = hashlib.sha256(f"{commit_hash}:{machine_hash}:{benchmark_name}".encode())
+    for log_path in sorted(log_paths):
+        with open(log_path, "rb") as log_file:
+            digest.update(hashlib.sha256(log_file.read()).digest())
+    return digest.hexdigest()
 
 
 async def get_or_create[M: Base](
