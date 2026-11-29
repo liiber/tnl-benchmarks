@@ -10,7 +10,11 @@ from src.models import benchmarks, regression  # noqa: F401
 config = context.config
 config.set_main_option("sqlalchemy.url", DB_URL)
 
-if config.config_file_name is not None:
+# Only the alembic CLI configures logging from alembic.ini; when the application runs
+# the migrations, this would replace its own logging setup.
+if config.config_file_name is not None and config.attributes.get(
+    "configure_logger", True
+):
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata

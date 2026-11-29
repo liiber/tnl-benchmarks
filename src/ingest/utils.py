@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import logging
 import os
 import signal
 import subprocess
@@ -12,12 +13,13 @@ from src.database import Base
 from src.environment import ENV
 from src.ingest.converters import Scalar
 from src.types import CommitHash, MachineHash, RunHash
-from src.utils import Logger
 
 WORKSPACE_PATH = ENV.WORKSPACE_PATH
 TNL_REPO_DIR = "tnl"
 TNL_REPO_PATH = f"{WORKSPACE_PATH}/{TNL_REPO_DIR}"
 TNL_REPO_URL = ENV.TNL_REPO_URL
+
+logger = logging.getLogger(__name__)
 
 
 def run_command(
@@ -28,6 +30,7 @@ def run_command(
 ) -> None:
     # The command gets its own process group, so that a timeout or an interrupt stops
     # the whole tree (e.g. uv -> TNL's runner -> benchmark), not only its root.
+    logger.debug("Running %s (cwd: %s, timeout: %s)", " ".join(cmd), cwd, timeout)
     process = subprocess.Popen(cmd, cwd=cwd, env=env, process_group=0)
     try:
         return_code = process.wait(timeout=timeout)
@@ -36,19 +39,18 @@ def run_command(
             os.killpg(process.pid, signal.SIGKILL)
         process.wait()
         raise
+    logger.debug("Exit code %d: %s", return_code, cmd[0])
     if return_code != 0:
         raise subprocess.CalledProcessError(return_code, cmd)
 
 
 def git_clone_or_pull() -> None:
     if not os.path.isdir(TNL_REPO_PATH):
-        Logger.info(">> Cloning TNL repository...")
+        logger.info("Cloning TNL from %s", TNL_REPO_URL)
         run_command(["git", "clone", TNL_REPO_URL, TNL_REPO_PATH], cwd=WORKSPACE_PATH)
-        Logger.success(">> Repository cloned")
     else:
-        Logger.info(">> Pulling latest changes...")
+        logger.info("Pulling the latest TNL changes")
         run_command(["git", "pull"], cwd=TNL_REPO_PATH)
-        Logger.success(">> Repository updated")
 
 
 def get_git_commit_hash() -> CommitHash:
@@ -74,6 +76,7 @@ def _write_tnl_env() -> None:
         f"TNL_USE_OPENMP={to_on_off(ENV.TNL_USE_OPENMP)}",
         f"TNL_USE_MPI={to_on_off(ENV.TNL_USE_MPI)}",
     ]
+    logger.debug("TNL build settings: %s", lines)
     with open(f"{TNL_REPO_PATH}/.env", "w") as f:
         f.write("\n".join(lines) + "\n")
 
@@ -85,13 +88,13 @@ def build_tnl() -> None:
     clean_env = {
         k: v for k, v in os.environ.items() if not k.startswith(("TNL_", "CMAKE_"))
     }
-    Logger.info(">> Configuring build...")
+    logger.info("Configuring the TNL build")
     run_command(["just", "configure"], cwd=TNL_REPO_PATH, env=clean_env)
-    Logger.info(f">> Building target: {ENV.TNL_BUILD_TARGET}...")
+    logger.info("Building target %s", ENV.TNL_BUILD_TARGET)
     run_command(
         ["just", "build", ENV.TNL_BUILD_TARGET], cwd=TNL_REPO_PATH, env=clean_env
     )
-    Logger.success(">> Build completed")
+    logger.info("Build completed")
 
 
 def compute_run_hash(

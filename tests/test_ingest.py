@@ -62,20 +62,6 @@ def bin_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class TestRunBenchmarks:
-    def test_no_execute_collects_without_running(
-        self, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _make_binary(bin_dir, "tnl-benchmark-foo")
-        _make_output(bin_dir, "tnl-benchmark-foo")
-        runner = FakeRunner()
-        monkeypatch.setattr(ing, "run_command", runner)
-
-        (output,) = ing.run_benchmarks(execute=False)
-
-        assert output.benchmark_name == "tnl-benchmark-foo"
-        assert output.duration is None
-        assert runner.calls == []  # binaries must NOT be executed in no-rebuild mode
-
     def test_each_benchmark_runs_through_the_tnl_runner(
         self, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -84,7 +70,7 @@ class TestRunBenchmarks:
         runner = FakeRunner()
         monkeypatch.setattr(ing, "run_command", runner)
 
-        outputs = list(ing.run_benchmarks(execute=True))
+        outputs = list(ing.run_benchmarks())
 
         assert [name for name, _ in runner.calls] == ["blas", "blas-cuda"]
         assert [o.benchmark_name for o in outputs] == [
@@ -108,7 +94,7 @@ class TestRunBenchmarks:
         runner = FakeRunner()
         monkeypatch.setattr(ing, "run_command", runner)
 
-        next(ing.run_benchmarks(execute=True))
+        next(ing.run_benchmarks())
 
         assert len(runner.calls) == 1
 
@@ -119,7 +105,7 @@ class TestRunBenchmarks:
         _make_output(bin_dir, "tnl-benchmark-foo")
         monkeypatch.setattr(ing, "run_command", FakeRunner(writes_output=False))
 
-        outputs = list(ing.run_benchmarks(execute=True))
+        outputs = list(ing.run_benchmarks())
 
         assert outputs == []
         assert not (bin_dir / "tnl-benchmark-foo.log").exists()
@@ -132,9 +118,28 @@ class TestRunBenchmarks:
         runner = FakeRunner()
         monkeypatch.setattr(ing, "run_command", runner)
 
-        list(ing.run_benchmarks(execute=True))
+        list(ing.run_benchmarks())
 
         assert [name for name, _ in runner.calls] == ["foo"]
+
+    def test_raw_output_and_runner_config_are_archived(
+        self, bin_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_binary(bin_dir, "tnl-benchmark-blas")
+        monkeypatch.setattr(ing, "run_command", FakeRunner())
+        archive_dir = tmp_path / "archive"
+
+        list(ing.run_benchmarks(archive_dir=archive_dir))
+
+        assert sorted(path.name for path in archive_dir.iterdir()) == [
+            "tnl-benchmark-blas.log",
+            "tnl-benchmark-blas.metadata.json",
+            "tnl-benchmark-blas.runner-config.json",
+        ]
+        runner_config = json.loads(
+            (archive_dir / "tnl-benchmark-blas.runner-config.json").read_text()
+        )
+        assert runner_config["benchmarks"]["blas"]["params"]["precision"] == "double"
 
 
 class TestBenchmarkSelection:

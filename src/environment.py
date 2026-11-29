@@ -8,6 +8,7 @@ CMakeBuildType = Literal["Release", "Debug", "RelWithDebInfo", "MinSizeRel"]
 
 class Environment(BaseSettings):
     APP_PORT: int = 8000
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("TNL_BENCHMARK_TIMEOUT_SECONDS", mode="before")
     @classmethod
