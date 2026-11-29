@@ -2,7 +2,6 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from alembic.config import Config
-from alembic.util.exc import CommandError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -29,13 +28,7 @@ class Base(DeclarativeBase):
 
 
 def _run_migrations_sync() -> None:
-    alembic_cfg = Config("alembic.ini")
-    try:
-        command.upgrade(alembic_cfg, "head")
-    except CommandError:
-        # Stale revision ID (e.g. migrations were reset). Clear and retry.
-        command.stamp(alembic_cfg, "base")
-        command.upgrade(alembic_cfg, "head")
+    command.upgrade(Config("alembic.ini"), "head")
 
 
 async def _check_db_connection() -> None:
