@@ -56,7 +56,7 @@ class TestToOptionalInt:
     def test_integer_string(self) -> None:
         assert convert_to_optional_int("10") == 10
 
-    def test_float_string_truncates(self) -> None:
+    def test_integral_float_string(self) -> None:
         assert convert_to_optional_int("100000.0") == 100000
 
     def test_na_returns_none(self) -> None:
@@ -91,5 +91,25 @@ class TestToOptionalBoolFromInt:
         assert convert_int_to_optional_bool("YES") is True
         assert convert_int_to_optional_bool("no") is False
 
-    def test_unparseable_returns_none(self) -> None:
-        assert convert_int_to_optional_bool("maybe") is None
+    def test_unparseable_raises(self) -> None:
+        with pytest.raises(ValueError):
+            convert_int_to_optional_bool("maybe")
+
+
+class TestNonFiniteAndLossyValues:
+    @pytest.mark.parametrize("value", ["nan", "-nan", "NaN", "inf", "-inf"])
+    def test_non_finite_float_is_none(self, value: str) -> None:
+        assert convert_to_optional_float(value) is None
+
+    def test_large_int_keeps_every_digit(self) -> None:
+        assert convert_to_optional_int("9007199254740993") == 9007199254740993
+
+    def test_scientific_integral_int(self) -> None:
+        assert convert_to_optional_int("1.048576e+06") == 1048576
+
+    def test_fractional_int_raises_instead_of_truncating(self) -> None:
+        with pytest.raises(ValueError):
+            convert_to_optional_int("2.9")
+
+    def test_non_finite_int_is_none(self) -> None:
+        assert convert_to_optional_int("-nan") is None
