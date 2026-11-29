@@ -1,10 +1,15 @@
+import contextlib
 import json
 import os
-import shlex
+import signal
 import subprocess
-from collections.abc import Iterator, Sequence
+import tempfile
+import tomllib
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from types import FrameType
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -39,7 +44,9 @@ from src.utils import Logger, utcnow
 TNL_BENCHMARKS_BUILD_OUTPUT_DIR = f"{TNL_REPO_PATH}/build/bin"
 BENCHMARK_METADATA_FILE_SUFFIX = ".metadata.json"
 BENCHMARK_LOG_FILE_SUFFIX = ".log"
-BENCHMARK_ARGS_FILE = "benchmark-args.json"
+BENCHMARK_CONFIG_FILE = "benchmarks.toml"
+TNL_BENCHMARK_PREFIX = "tnl-benchmark-"
+TNL_RUNNER_SCRIPT = f"{TNL_REPO_PATH}/src/Tools/tnl-run-benchmarks.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,67 +59,104 @@ class BenchmarkOutput:
     duration: float | None
 
 
-def _resolve_path_argument(argument: str, base_dir: str) -> str:
-    # Benchmarks run with cwd=build/bin, so paths relative to this project break.
-    if argument.startswith(("./", "../")):
-        return os.path.normpath(os.path.join(base_dir, argument))
-    return argument
-
-
-def _load_benchmark_args() -> dict[str, list[str]]:
-    if not os.path.exists(BENCHMARK_ARGS_FILE):
+def _load_benchmark_config() -> dict[str, Any]:
+    if not os.path.exists(BENCHMARK_CONFIG_FILE):
         raise FileNotFoundError(
-            f"{BENCHMARK_ARGS_FILE} not found in {os.getcwd()}; "
+            f"{BENCHMARK_CONFIG_FILE} not found in {os.getcwd()}; "
             "without it every benchmark would silently run with TNL defaults."
         )
-    with open(BENCHMARK_ARGS_FILE) as f:
-        raw = json.load(f)
-    base_dir = os.path.dirname(os.path.abspath(BENCHMARK_ARGS_FILE))
+    with open(BENCHMARK_CONFIG_FILE, "rb") as f:
+        return tomllib.load(f)
+
+
+def _runner_config(
+    base_config: Mapping[str, Any], runner_name: str, log_path: str
+) -> dict[str, Any]:
+    # Only the selected benchmark's entry: the runner warns about every configured
+    # benchmark that was not built, even when it runs just one of them.
+    benchmark = base_config.get("benchmarks", {}).get(runner_name, {})
+    benchmarks = {runner_name: {**benchmark, "log_file": log_path}}
     return {
-        name: [_resolve_path_argument(arg, base_dir) for arg in shlex.split(args)]
-        for name, args in raw.items()
+        **base_config,
+        "common": {
+            **base_config.get("common", {}),
+            "bin_dir": TNL_BENCHMARKS_BUILD_OUTPUT_DIR,
+            "output_mode": "overwrite",
+        },
+        "benchmarks": benchmarks,
     }
 
 
-def _discover_benchmark_binaries() -> list[tuple[str, str]]:
-    binaries: list[tuple[str, str]] = []
-    for root, _dirs, files in os.walk(TNL_BENCHMARKS_BUILD_OUTPUT_DIR):
-        for file in sorted(files):
-            if not file.startswith(ENV.TNL_BENCHMARK_NAMING_PATTERN):
-                continue
-            if file.endswith(BENCHMARK_METADATA_FILE_SUFFIX) or file.endswith(
-                BENCHMARK_LOG_FILE_SUFFIX
-            ):
-                continue
-            binaries.append((root, file))
-    return binaries
-
-
-def _output_paths(directory: str, benchmark_name: str) -> tuple[str, str] | None:
-    metadata = os.path.join(
-        directory, f"{benchmark_name}{BENCHMARK_METADATA_FILE_SUFFIX}"
+def _discover_benchmark_binaries() -> list[str]:
+    if not os.path.isdir(TNL_BENCHMARKS_BUILD_OUTPUT_DIR):
+        return []
+    return sorted(
+        entry.name
+        for entry in os.scandir(TNL_BENCHMARKS_BUILD_OUTPUT_DIR)
+        if entry.name.startswith(ENV.TNL_BENCHMARK_NAMING_PATTERN)
+        and entry.is_file()
+        and os.access(entry.path, os.X_OK)
     )
-    log = os.path.join(directory, f"{benchmark_name}{BENCHMARK_LOG_FILE_SUFFIX}")
-    if not os.path.exists(metadata) or not os.path.exists(log):
+
+
+def _output_file_paths(benchmark_name: str) -> tuple[str, str]:
+    directory = TNL_BENCHMARKS_BUILD_OUTPUT_DIR
+    return (
+        os.path.join(directory, f"{benchmark_name}{BENCHMARK_METADATA_FILE_SUFFIX}"),
+        os.path.join(directory, f"{benchmark_name}{BENCHMARK_LOG_FILE_SUFFIX}"),
+    )
+
+
+def _existing_output_paths(benchmark_name: str) -> tuple[str, str] | None:
+    metadata_path, log_path = _output_file_paths(benchmark_name)
+    if not os.path.exists(metadata_path) or not os.path.exists(log_path):
         Logger.warning(f">> Missing output files for {benchmark_name}, skipping")
         return None
-    return metadata, log
+    return metadata_path, log_path
+
+
+def _run_with_tnl_runner(
+    benchmark_name: str, base_config: Mapping[str, Any], log_path: str
+) -> None:
+    runner_name = benchmark_name.removeprefix(TNL_BENCHMARK_PREFIX)
+    with tempfile.TemporaryDirectory() as config_dir:
+        # JSON is valid YAML, which the runner reads without us depending on PyYAML.
+        config_path = os.path.join(config_dir, "benchmarks.yaml")
+        with open(config_path, "w") as config_file:
+            json.dump(_runner_config(base_config, runner_name, log_path), config_file)
+        run_command(
+            [
+                "uv",
+                "run",
+                "--script",
+                TNL_RUNNER_SCRIPT,
+                "--config",
+                config_path,
+                "--benchmark",
+                runner_name,
+                "--continue-on-error",
+            ],
+            timeout=ENV.TNL_BENCHMARK_TIMEOUT_SECONDS,
+        )
 
 
 def _execute_benchmark(
-    directory: str, benchmark_name: str, args: Sequence[str]
+    benchmark_name: str, base_config: Mapping[str, Any]
 ) -> BenchmarkOutput | None:
     timeout = ENV.TNL_BENCHMARK_TIMEOUT_SECONDS
     timeout_str = f" (timeout={timeout}s)" if timeout else ""
     Logger.info(f">> Running: {benchmark_name}{timeout_str}")
 
+    # A benchmark that is skipped or crashes before writing would otherwise leave the
+    # output of an earlier run behind, which would then be stored as a new run.
+    for stale_path in _output_file_paths(benchmark_name):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(stale_path)
+
+    _, log_path = _output_file_paths(benchmark_name)
     start_time = utcnow()
     try:
-        run_command(
-            [os.path.join(directory, benchmark_name), *args],
-            cwd=directory,
-            timeout=timeout,
-        )
+        _run_with_tnl_runner(benchmark_name, base_config, log_path)
     except subprocess.TimeoutExpired:
         Logger.warning(f">> Timed out after {timeout}s: {benchmark_name}, skipping")
         return None
@@ -121,7 +165,7 @@ def _execute_benchmark(
         return None
     end_time = utcnow()
 
-    paths = _output_paths(directory, benchmark_name)
+    paths = _existing_output_paths(benchmark_name)
     if paths is None:
         return None
     metadata_path, log_path = paths
@@ -135,11 +179,9 @@ def _execute_benchmark(
     )
 
 
-def _collect_existing_output(
-    directory: str, benchmark_name: str
-) -> BenchmarkOutput | None:
+def _collect_existing_output(benchmark_name: str) -> BenchmarkOutput | None:
     Logger.info(f">> Collecting existing results: {benchmark_name}")
-    paths = _output_paths(directory, benchmark_name)
+    paths = _existing_output_paths(benchmark_name)
     if paths is None:
         return None
     metadata_path, log_path = paths
@@ -161,15 +203,13 @@ def _collect_existing_output(
 def run_benchmarks(execute: bool = True) -> Iterator[BenchmarkOutput]:
     """Yield each benchmark's output as soon as it is available, so it can be stored
     before the next (possibly hours long) benchmark starts."""
-    per_benchmark_args = _load_benchmark_args() if execute else {}
+    base_config = _load_benchmark_config() if execute else {}
 
-    for directory, benchmark_name in _discover_benchmark_binaries():
+    for benchmark_name in _discover_benchmark_binaries():
         if execute:
-            output = _execute_benchmark(
-                directory, benchmark_name, per_benchmark_args.get(benchmark_name, [])
-            )
+            output = _execute_benchmark(benchmark_name, base_config)
         else:
-            output = _collect_existing_output(directory, benchmark_name)
+            output = _collect_existing_output(benchmark_name)
         if output is not None:
             yield output
 
@@ -294,9 +334,16 @@ async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> No
         Logger.warning(f">> [{name}] Run already exists, skipping")
 
 
+def _exit_on_sigterm(signum: int, _frame: FrameType | None) -> None:
+    # The API cancels an ingest with SIGTERM. Raising here lets run_command stop the
+    # benchmark's own process group before this process exits, instead of orphaning it.
+    raise SystemExit(128 + signum)
+
+
 async def benchmark_ingest_runner(
     prepare_sources: bool = True, execute_benchmarks: bool = True
 ) -> None:
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     os.makedirs(WORKSPACE_PATH, exist_ok=True)
 
     if not execute_benchmarks:

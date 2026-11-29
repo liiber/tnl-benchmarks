@@ -1,0 +1,125 @@
+# Benchmark configuration in the format of TNL's runner (src/Tools/tnl-run-benchmarks.py,
+# see src/Benchmarks/benchmarks.example.toml in TNL). Benchmarks are named by their
+# executable without the "tnl-benchmark-" prefix; each backend is its own executable
+# ("blas" runs on the host, "blas-cuda" on the GPU). Discovered benchmarks that are
+# not listed here run with TNL's defaults.
+#
+# The ingest pipeline sets common.bin_dir, common.output_mode and each benchmark's
+# log_file itself. Relative paths in params are resolved against this project.
+
+[common]
+loops = 10
+
+[benchmarks.blas.params]
+precision = "double"
+min-size = 100000
+max-size = 10000000
+
+[benchmarks.blas-cuda.params]
+precision = "double"
+min-size = 100000
+max-size = 10000000
+
+[benchmarks.dense-linear-solvers.params]
+matrix-size = 256
+precision = "double"
+
+[benchmarks.dense-linear-solvers-cuda.params]
+matrix-size = 256
+precision = "double"
+
+[benchmarks.dense-matrix-multiplication.params]
+precision = "double"
+fill-mode = "linear"
+
+[benchmarks.dense-matrix-multiplication-cuda.params]
+precision = "double"
+fill-mode = "linear"
+
+[benchmarks.dense-matrix-transposition.params]
+precision = "double"
+fill-mode = "linear"
+
+[benchmarks.dense-matrix-transposition-cuda.params]
+precision = "double"
+fill-mode = "linear"
+
+[benchmarks.grid-1D.params]
+x-dimension = 1000
+
+[benchmarks.grid-1D-cuda.params]
+x-dimension = 1000
+
+[benchmarks.grid-2D.params]
+x-dimension = 100
+y-dimension = 100
+
+[benchmarks.grid-2D-cuda.params]
+x-dimension = 100
+y-dimension = 100
+
+[benchmarks.grid-3D.params]
+x-dimension = 32
+y-dimension = 32
+z-dimension = 32
+
+[benchmarks.grid-3D-cuda.params]
+x-dimension = 32
+y-dimension = 32
+z-dimension = 32
+
+[benchmarks.heat-equation.params]
+min-x-dimension = 100
+max-x-dimension = 200
+
+[benchmarks.heat-equation-cuda.params]
+min-x-dimension = 100
+max-x-dimension = 200
+
+[benchmarks.ode-solvers.params]
+solvers = ["euler"]
+size = 65536
+
+[benchmarks.ode-solvers-cuda.params]
+solvers = ["euler"]
+size = 65536
+
+[benchmarks.segments.params]
+min-segment-size = 1
+max-segment-size = 64
+max-segments-count = 65536
+
+[benchmarks.segments-cuda.params]
+min-segment-size = 1
+max-segment-size = 64
+max-segments-count = 65536
+
+[benchmarks.sort.params]
+size = 1048576
+
+[benchmarks.sort-cuda.params]
+size = 1048576
+
+[benchmarks.linear-solvers.params]
+input-matrix = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.linear-solvers-cuda.params]
+input-matrix = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-bfs.params]
+input-file = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-bfs-cuda.params]
+input-file = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-mst.params]
+input-file = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-mst-cuda.params]
+input-file = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-sssp.params]
+input-file = "./static/1138_bus_matrix.mtx"
+
+[benchmarks.graphs-sssp-cuda.params]
+input-file = "./static/1138_bus_matrix.mtx"
