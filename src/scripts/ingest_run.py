@@ -19,24 +19,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip git clone/pull and build; run the already-built binaries.",
     )
-    parser.add_argument(
-        "--no-rebuild",
-        action="store_true",
-        help=(
-            "Ingest the .log/.metadata.json files already on disk WITHOUT building "
-            "or running benchmarks. Fast, but the data may be stale."
-        ),
-    )
     return parser
 
 
-async def run_ingest(skip_prepare: bool, no_rebuild: bool) -> None:
+async def run_ingest(skip_prepare: bool) -> None:
     logger.info("Waiting for the database and applying migrations")
     await wait_for_db()
-    await benchmark_ingest_runner(
-        prepare_sources=not (skip_prepare or no_rebuild),
-        execute_benchmarks=not no_rebuild,
-    )
+    await benchmark_ingest_runner(prepare_sources=not skip_prepare)
 
 
 def main() -> None:
@@ -46,7 +35,7 @@ def main() -> None:
     )
     configure_logging(log_file)
     logger.info("Ingest started, log file: %s", log_file)
-    asyncio.run(run_ingest(skip_prepare=args.skip_prepare, no_rebuild=args.no_rebuild))
+    asyncio.run(run_ingest(skip_prepare=args.skip_prepare))
     logger.info("Ingest finished")
 
 

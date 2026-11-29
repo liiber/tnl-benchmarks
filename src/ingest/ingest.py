@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from types import FrameType
 
@@ -210,39 +210,13 @@ def _execute_benchmark(
     return output
 
 
-def _collect_existing_output(benchmark_name: str) -> BenchmarkOutput | None:
-    logger.info("Collecting existing results of %s", benchmark_name)
-    paths = _existing_output_paths(benchmark_name)
-    if paths is None:
-        return None
-    metadata_path, log_path = paths
-    # The real start and end of a run that happened earlier are unknown; the time the
-    # log was last written is the best available timestamp, and the duration stays NULL.
-    written_at = datetime.fromtimestamp(os.path.getmtime(log_path), UTC).replace(
-        tzinfo=None
-    )
-    return BenchmarkOutput(
-        benchmark_name=benchmark_name,
-        metadata_path=metadata_path,
-        log_path=log_path,
-        start_time=written_at,
-        end_time=written_at,
-        duration=None,
-    )
-
-
-def run_benchmarks(
-    execute: bool = True, archive_dir: Path | None = None
-) -> Iterator[BenchmarkOutput]:
+def run_benchmarks(archive_dir: Path | None = None) -> Iterator[BenchmarkOutput]:
     """Yield each benchmark's output as soon as it is available, so it can be stored
     before the next (possibly hours long) benchmark starts."""
-    base_config = _load_benchmark_config() if execute else RunnerConfig()
+    base_config = _load_benchmark_config()
 
     for benchmark_name in _discover_benchmark_binaries():
-        if execute:
-            output = _execute_benchmark(benchmark_name, base_config, archive_dir)
-        else:
-            output = _collect_existing_output(benchmark_name)
+        output = _execute_benchmark(benchmark_name, base_config, archive_dir)
         if output is not None:
             yield output
 
@@ -392,18 +366,9 @@ def _exit_on_sigterm(signum: int, _frame: FrameType | None) -> None:
     raise SystemExit(128 + signum)
 
 
-async def benchmark_ingest_runner(
-    prepare_sources: bool = True, execute_benchmarks: bool = True
-) -> None:
+async def benchmark_ingest_runner(prepare_sources: bool = True) -> None:
     signal.signal(signal.SIGTERM, _exit_on_sigterm)
     os.makedirs(WORKSPACE_PATH, exist_ok=True)
-
-    if not execute_benchmarks:
-        logger.warning(
-            "--no-rebuild: benchmarks are NOT executed. The .log/.metadata.json files "
-            "on disk are ingested as they are, so the data may be stale or from an "
-            "earlier commit or build. Do not use it for fresh results."
-        )
 
     if prepare_sources:
         git_clone_or_pull()
@@ -414,13 +379,11 @@ async def benchmark_ingest_runner(
         Path(WORKSPACE_PATH)
         / "archive"
         / f"{utcnow():%Y%m%dT%H%M%SZ}-{commit_hash[:12]}"
-        if execute_benchmarks
-        else None
     )
     logger.info("TNL commit %s, raw output archived in %s", commit_hash, archive_dir)
 
     stored = skipped = 0
-    for output in run_benchmarks(execute=execute_benchmarks, archive_dir=archive_dir):
+    for output in run_benchmarks(archive_dir=archive_dir):
         if await ingest_results(output, commit_hash):
             stored += 1
         else:
