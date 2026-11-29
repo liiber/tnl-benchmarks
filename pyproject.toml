@@ -7,18 +7,20 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.17",
     "asyncpg>=0.30",
-    "fastapi~=0.116.1",
+    "fastapi~=0.165.0",
     "pydantic~=2.12.4",
     "pydantic-settings>=2.11",
     "sqlalchemy[asyncio]~=2.0.44",
-    "uvicorn~=0.35.0",
+    "uvicorn~=0.55.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "mypy>=2.4.1",
     "pre-commit>=4.3",
     "pytest>=8.4",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.14",
 ]
 
@@ -47,6 +49,8 @@ line-ending = "lf"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["--strict-markers"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.mypy]
 strict = true

@@ -65,32 +65,21 @@ def metadata_file(tmp_path: Path) -> Path:
 
 
 class TestParseLog:
-    def test_returns_correct_row_count(self, log_file: Path) -> None:
+    def test_maps_a_row(self, log_file: Path) -> None:
         rows = parse_log(str(log_file)).rows
+
         assert len(rows) == 2
-
-    def test_parses_operation(self, log_file: Path) -> None:
-        rows = parse_log(str(log_file)).rows
-        assert rows[0].operation == "copy (memcpy)"
-
-    def test_parses_time_as_float(self, log_file: Path) -> None:
-        rows = parse_log(str(log_file)).rows
-        assert rows[0].metrics.time == pytest.approx(4.02291e-05)
-
-    def test_parses_bandwidth(self, log_file: Path) -> None:
-        rows = parse_log(str(log_file)).rows
-        assert rows[0].metrics.bandwidth == pytest.approx(37.04075)
-
-    def test_loops_parsed_as_int(self, log_file: Path) -> None:
-        rows = parse_log(str(log_file)).rows
-        assert rows[0].metrics.loops == 10
-
-    def test_dimension_fields_in_metadata(self, log_file: Path) -> None:
-        rows = parse_log(str(log_file)).rows
-        assert rows[0].metadata["precision"] == "double"
-        assert rows[0].metadata["host allocator"] == "Host"
-        assert rows[0].metadata["size"] == "100000"
-        assert rows[0].metadata["performer"] == "CPU"
+        row = rows[0]
+        assert row.operation == "copy (memcpy)"
+        assert row.metrics.time == pytest.approx(4.02291e-05)
+        assert row.metrics.bandwidth == pytest.approx(37.04075)
+        assert row.metrics.loops == 10
+        assert row.metadata == {
+            "precision": "double",
+            "host allocator": "Host",
+            "size": "100000",
+            "performer": "CPU",
+        }
 
     def test_skips_non_json_lines(self, tmp_path: Path) -> None:
         path = tmp_path / "mixed.log"
@@ -134,17 +123,16 @@ class TestParseLog:
 
 
 class TestParseMetadata:
-    def test_returns_dict(self, metadata_file: Path) -> None:
-        metadata = parse_metadata(str(metadata_file))
-        assert isinstance(metadata, dict)
-
-    def test_parses_cpu_model(self, metadata_file: Path) -> None:
+    def test_values_are_kept_as_written(self, metadata_file: Path) -> None:
         metadata = parse_metadata(str(metadata_file))
         assert metadata["CPU model name"] == "Intel Core i7-9700K"
-
-    def test_parses_cpu_cores(self, metadata_file: Path) -> None:
-        metadata = parse_metadata(str(metadata_file))
         assert metadata["CPU cores"] == "8"
+
+    def test_non_object_json_is_rejected(self, tmp_path: Path) -> None:
+        path = tmp_path / "broken.metadata.json"
+        path.write_text("[1, 2, 3]")
+        with pytest.raises(ValueError):
+            parse_metadata(str(path))
 
 
 # Real rows captured from the segments and sort benchmarks, whose logs name the
