@@ -5,9 +5,10 @@ from collections.abc import Iterable
 from sqlalchemy import Select, select
 
 from src.models.benchmarks import BenchmarkResultMetadata
+from src.types import ResultId
 
 
-def metadata_value_filter(key: str, values: Iterable[str]) -> Select[tuple[int]]:
+def metadata_value_filter(key: str, values: Iterable[str]) -> Select[tuple[ResultId]]:
     """Subquery selecting ``benchmark_result`` ids whose metadata entry for ``key``
     has a value in ``values``.
 

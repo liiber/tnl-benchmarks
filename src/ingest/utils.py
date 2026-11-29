@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import Base
 from src.environment import ENV
-from src.ingest.formatting import AnyValue
+from src.ingest.converters import Scalar
+from src.types import CommitHash, MachineHash, RunHash
 from src.utils import Logger
 
 WORKSPACE_PATH = ENV.WORKSPACE_PATH
@@ -37,7 +38,7 @@ def git_clone_or_pull() -> None:
         Logger.success(">> Repository updated")
 
 
-def get_git_commit_hash() -> str:
+def get_git_commit_hash() -> CommitHash:
     result = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=TNL_REPO_PATH,
@@ -45,7 +46,7 @@ def get_git_commit_hash() -> str:
         text=True,
         check=True,
     )
-    return result.stdout.strip()
+    return CommitHash(result.stdout.strip())
 
 
 def _write_tnl_env() -> None:
@@ -80,45 +81,33 @@ def build_tnl() -> None:
     Logger.success(">> Build completed")
 
 
-def compute_machine_hash(data: Mapping[str, AnyValue]) -> str:
-    raw = "|".join(
-        [
-            str(data.get("CPU model name", "unknown")),
-            str(data.get("CPU cores", 0)),
-            str(data.get("GPU name", "none")),
-            str(data.get("GPU CUDA cores", 0)),
-        ]
-    )
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-
 def compute_run_hash(
-    commit_hash: str,
-    machine_hash: str,
-    run_started_at: str,
+    commit_hash: CommitHash,
+    machine_hash: MachineHash,
     benchmark_name: str,
-) -> str:
-    raw = f"{commit_hash}:{machine_hash}:{run_started_at}:{benchmark_name}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+    log_paths: Sequence[str],
+) -> RunHash:
+    """Identify a run by what it measured: re-ingesting the same log files yields the
+    same hash, while running the same commit again produces new logs and a new run."""
+    digest = hashlib.sha256(f"{commit_hash}:{machine_hash}:{benchmark_name}".encode())
+    for log_path in sorted(log_paths):
+        with open(log_path, "rb") as log_file:
+            digest.update(hashlib.sha256(log_file.read()).digest())
+    return RunHash(digest.hexdigest())
 
 
 async def get_or_create[M: Base](
     session: AsyncSession,
     model: type[M],
-    defaults: Mapping[str, AnyValue] | None = None,
-    **kwargs: AnyValue,
+    **kwargs: Scalar,
 ) -> M:
     result = await session.execute(select(model).filter_by(**kwargs))
     instance = result.scalar_one_or_none()
 
-    if instance:
+    if instance is not None:
         return instance
 
-    params = {**kwargs}
-    if defaults:
-        params.update(defaults)
-
-    instance = model(**params)
+    instance = model(**kwargs)
     session.add(instance)
     await session.flush()
     return instance

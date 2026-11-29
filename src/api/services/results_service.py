@@ -77,8 +77,10 @@ def build_results_query(filters: BenchmarkResultsFilterRequest) -> Select[Any]:
         BenchmarkResult.cpu_cycles,
         BenchmarkResult.cpu_cycles_median,
         BenchmarkResult.cpu_cycles_stddev,
+        BenchmarkResult.cpu_cycles_stddev_relative,
         BenchmarkResult.cpu_cycles_per_operation,
         BenchmarkResult.ops_per_loop,
+        BenchmarkResult.extra_values,
     )
     stmt = _apply_filters(stmt, filters)
     return (

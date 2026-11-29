@@ -1,4 +1,7 @@
-from src.ingest.mappers import build_machine_fields
+from dataclasses import fields
+
+from src.ingest.mappers import MachineInfo, parse_machine_info
+from src.models.benchmarks import BenchmarkMachine
 
 CPU_METADATA = {
     "CPU model name": "Intel Core i7-9700K",
@@ -17,58 +20,39 @@ CPU_METADATA = {
 }
 
 
-class TestBuildMachineFields:
+class TestParseMachineInfo:
     def test_maps_cpu_fields(self) -> None:
-        fields = build_machine_fields(CPU_METADATA)
-        assert fields["cpu_model_name"] == "Intel Core i7-9700K"
-        assert fields["cpu_cores"] == 8
-        assert fields["cpu_max_frequency"] == 3600
-        assert fields["cpu_threads_per_core"] == 1
+        info = parse_machine_info(CPU_METADATA)
+        assert info.cpu_model_name == "Intel Core i7-9700K"
+        assert info.cpu_cores == 8
+        assert info.cpu_max_frequency == 3600
+        assert info.cpu_threads_per_core == 1
 
     def test_maps_system_fields(self) -> None:
-        fields = build_machine_fields(CPU_METADATA)
-        assert fields["host_name"] == "gp7"
-        assert fields["system"] == "Linux"
-        assert fields["system_release"] == "5.15.0"
-        assert fields["architecture"] == "x86_64"
+        info = parse_machine_info(CPU_METADATA)
+        assert info.host_name == "gp7"
+        assert info.system == "Linux"
+        assert info.system_release == "5.15.0"
+        assert info.architecture == "x86_64"
 
     def test_openmp_enabled_parsed_as_bool(self) -> None:
-        assert build_machine_fields(CPU_METADATA)["openmp_enabled"] is True
-        assert build_machine_fields({"OpenMP enabled": "no"})["openmp_enabled"] is False
-        assert build_machine_fields({})["openmp_enabled"] is False
+        assert parse_machine_info(CPU_METADATA).openmp_enabled is True
+        assert parse_machine_info({"OpenMP enabled": "no"}).openmp_enabled is False
+        assert parse_machine_info({}).openmp_enabled is False
 
     def test_na_gpu_fields_normalized_to_none(self) -> None:
-        fields = build_machine_fields(CPU_METADATA)
-        assert fields["gpu_name"] is None
-        assert fields["gpu_cuda_cores"] is None
+        info = parse_machine_info(CPU_METADATA)
+        assert info.gpu_name is None
+        assert info.gpu_cuda_cores is None
 
-    def test_required_numeric_fields_default_to_zero_when_absent(self) -> None:
-        fields = build_machine_fields({})
-        assert fields["cpu_cores"] == 0
-        assert fields["cpu_max_frequency"] == 0
-        assert fields["cpu_threads_per_core"] == 0
-        assert fields["openmp_threads"] == 0
+    def test_absent_numeric_fields_are_none_not_zero(self) -> None:
+        info = parse_machine_info({})
+        assert info.cpu_cores is None
+        assert info.cpu_max_frequency is None
+        assert info.cpu_threads_per_core is None
+        assert info.openmp_threads is None
 
-    def test_returns_all_model_columns(self) -> None:
-        fields = build_machine_fields(CPU_METADATA)
-        expected = {
-            "cpu_cache_sizes",
-            "cpu_cores",
-            "cpu_max_frequency",
-            "cpu_model_name",
-            "cpu_threads_per_core",
-            "gpu_name",
-            "gpu_cuda_cores",
-            "gpu_architecture",
-            "gpu_clock_rate_mhz",
-            "gpu_global_memory_gb",
-            "gpu_memory_ecc_enabled",
-            "gpu_memory_clock_rate_mhz",
-            "openmp_enabled",
-            "openmp_threads",
-            "architecture",
-            "host_name",
-            "system",
-            "system_release",
-        }
-        assert set(fields) == expected
+    def test_covers_every_machine_column(self) -> None:
+        model_columns = {column.name for column in BenchmarkMachine.__table__.columns}
+        info_fields = {field.name for field in fields(MachineInfo)}
+        assert info_fields == model_columns - {"id", "machine_hash"}

@@ -2,12 +2,22 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from alembic.config import Config
-from alembic.util.exc import CommandError
+from sqlalchemy import Integer, String
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from alembic import command
 from src.environment import ENV
+from src.types import (
+    BenchmarkId,
+    CommitHash,
+    MachineHash,
+    MachineId,
+    OperationId,
+    ResultId,
+    RunHash,
+    RunId,
+)
 
 DB_URL = f"postgresql+asyncpg://{ENV.DB_USER}:{ENV.DB_PASSWORD}@{ENV.DB_HOST}:{ENV.DB_PORT}/{ENV.DB_NAME}"
 
@@ -25,17 +35,20 @@ async_session = async_sessionmaker(
 
 
 class Base(DeclarativeBase):
-    pass
+    type_annotation_map = {
+        BenchmarkId: Integer(),
+        MachineId: Integer(),
+        OperationId: Integer(),
+        RunId: Integer(),
+        ResultId: Integer(),
+        CommitHash: String(),
+        MachineHash: String(),
+        RunHash: String(),
+    }
 
 
 def _run_migrations_sync() -> None:
-    alembic_cfg = Config("alembic.ini")
-    try:
-        command.upgrade(alembic_cfg, "head")
-    except CommandError:
-        # Stale revision ID (e.g. migrations were reset). Clear and retry.
-        command.stamp(alembic_cfg, "base")
-        command.upgrade(alembic_cfg, "head")
+    command.upgrade(Config("alembic.ini"), "head")
 
 
 async def _check_db_connection() -> None:
