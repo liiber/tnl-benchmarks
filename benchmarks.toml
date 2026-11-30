@@ -11,7 +11,8 @@
 # the whole host benchmark before the GPU one (hours of duplicate work, stored under
 # the GPU machine), and ode-solvers defaults to "host", which never runs the GPU.
 # Sizes are cut so that one run of everything fits a night (first full run on gp7,
-# 2026-11-29: 11 h, of which 8 h were timeouts).
+# 2026-11-29: 11 h, of which 8 h were timeouts). Benchmarks that are never run are
+# listed with the reason in UNSUITABLE_BENCHMARKS in src/ingest/ingest.py.
 
 [common]
 loops = 10
@@ -47,12 +48,12 @@ matrix-size = 256
 precision = "double"
 
 # TNL always steps 11 sizes per dimension (11³ = 1331 products); only the sizes can be
-# cut. The host product took 32 min with sizes up to 1000.
+# cut. The host product took 32 min with sizes up to 1000 and 12 min up to 400.
 [benchmarks.dense-matrix-multiplication.params]
 precision = "double"
 fill-mode = "linear"
-max-rows = 400
-max-columns = 400
+max-rows = 300
+max-columns = 300
 
 [benchmarks.dense-matrix-multiplication-cuda.params]
 device = "cuda"
@@ -199,17 +200,27 @@ max-segment-size = 64
 max-segments-count = 65536
 
 # TNL's default allows 10⁹ iterations, so a solver that does not converge runs until
-# the timeout (both executables timed out after 1 h); limits as in TNL's example.
+# the timeout; limits as in TNL's example. Every solver × GMRES variant × preconditioner
+# plus the direct solvers still did not fit 1 h on the host, so only a representative
+# subset runs. ILU is not implemented for CUDA, so the GPU runs Jacobi only.
 [benchmarks.linear-solvers.params]
 input-matrix = "./static/1138_bus_matrix.mtx"
 max-iterations = 10000
 convergence-residue = 1.0e-11
+with-direct = false
+solvers = ["gmres", "bicgstab", "tfqmr"]
+gmres-variants = ["MGSR", "CWY"]
+preconditioners = ["jacobi", "ilu0"]
 
 [benchmarks.linear-solvers-cuda.params]
 device = "cuda"
 input-matrix = "./static/1138_bus_matrix.mtx"
 max-iterations = 10000
 convergence-residue = 1.0e-11
+with-direct = false
+solvers = ["gmres", "bicgstab", "tfqmr"]
+gmres-variants = ["MGSR", "CWY"]
+preconditioners = ["jacobi"]
 
 [benchmarks.graphs-bfs.params]
 input-file = "./static/1138_bus_matrix.mtx"
