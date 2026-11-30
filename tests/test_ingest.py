@@ -156,6 +156,14 @@ class TestBenchmarkSelection:
             "tnl-benchmark-sort-cuda",
         ]
 
+    def test_unsuitable_benchmarks_never_run(
+        self, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_binary(bin_dir, "tnl-benchmark-graphs-mst-cuda")
+        monkeypatch.setattr(ENV, "TNL_BENCHMARK_INCLUDE", ["graphs-*"])
+
+        assert ing._discover_benchmark_binaries() == []
+
     def test_include_and_exclude_globs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(ENV, "TNL_BENCHMARK_INCLUDE", ["*-cuda"])
         monkeypatch.setattr(ENV, "TNL_BENCHMARK_EXCLUDE", ["sort*"])

@@ -73,7 +73,22 @@ def _load_benchmark_config() -> RunnerConfig:
     return load_runner_config(BENCHMARK_CONFIG_FILE)
 
 
+# Never run, whatever the settings: they measure nothing a regression check can use.
+UNSUITABLE_BENCHMARKS = {
+    "eigen-random": "random input on every run: the time follows the drawn matrix, "
+    "not the code (and it does not fit 1 h)",
+    "eigen-random-cuda": "random input on every run: the time follows the drawn "
+    "matrix, not the code (and it does not fit 1 h)",
+    "eigen-qr": "the QR algorithm on the 1138 x 1138 input does not fit 1 h",
+    "eigen-qr-cuda": "TNL runs this QR benchmark on the host only",
+    "graphs-mst-cuda": "TNL has no GPU implementation of MST",
+}
+
+
 def _is_selected(runner_name: str) -> bool:
+    if runner_name in UNSUITABLE_BENCHMARKS:
+        logger.debug("Skipping %s: %s", runner_name, UNSUITABLE_BENCHMARKS[runner_name])
+        return False
     included = any(
         fnmatch.fnmatch(runner_name, pattern) for pattern in ENV.TNL_BENCHMARK_INCLUDE
     )
