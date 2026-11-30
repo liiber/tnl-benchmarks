@@ -6,9 +6,17 @@
 #
 # The ingest pipeline sets common.bin_dir, common.output_mode and each benchmark's
 # log_file itself. Relative paths in params are resolved against this project.
+#
+# Every "-cuda" executable gets device = "cuda": TNL defaults to "all", which repeats
+# the whole host benchmark before the GPU one (hours of duplicate work, stored under
+# the GPU machine), and ode-solvers defaults to "host", which never runs the GPU.
+# Sizes are cut so that one run of everything fits a night (first full run on gp7,
+# 2026-11-29: 11 h, of which 8 h were timeouts).
 
 [common]
 loops = 10
+
+# ── BLAS, reduction, scan ────────────────────────────────────────────────
 
 [benchmarks.blas.params]
 precision = "double"
@@ -16,23 +24,38 @@ min-size = 100000
 max-size = 10000000
 
 [benchmarks.blas-cuda.params]
+device = "cuda"
 precision = "double"
 min-size = 100000
 max-size = 10000000
+
+[benchmarks.reduction-cuda.params]
+device = "cuda"
+
+[benchmarks.scan-cuda.params]
+device = "cuda"
+
+# ── Dense matrices ───────────────────────────────────────────────────────
 
 [benchmarks.dense-linear-solvers.params]
 matrix-size = 256
 precision = "double"
 
 [benchmarks.dense-linear-solvers-cuda.params]
+device = "cuda"
 matrix-size = 256
 precision = "double"
 
+# TNL always steps 11 sizes per dimension (11³ = 1331 products); only the sizes can be
+# cut. The host product took 32 min with sizes up to 1000.
 [benchmarks.dense-matrix-multiplication.params]
 precision = "double"
 fill-mode = "linear"
+max-rows = 400
+max-columns = 400
 
 [benchmarks.dense-matrix-multiplication-cuda.params]
+device = "cuda"
 precision = "double"
 fill-mode = "linear"
 
@@ -41,13 +64,60 @@ precision = "double"
 fill-mode = "linear"
 
 [benchmarks.dense-matrix-transposition-cuda.params]
+device = "cuda"
 precision = "double"
 fill-mode = "linear"
+
+[benchmarks.dense-matrix-vector-product-cuda.params]
+device = "cuda"
+
+# ── Eigenvalues ──────────────────────────────────────────────────────────
+
+# eigen-pi and eigen-qr require an input matrix.
+[benchmarks.eigen-pi.params]
+input-matrix = "./static/1138_bus_matrix.mtx"
+precision = "double"
+
+[benchmarks.eigen-pi-cuda.params]
+device = "cuda"
+input-matrix = "./static/1138_bus_matrix.mtx"
+precision = "double"
+
+[benchmarks.eigen-qr.params]
+input-matrix = "./static/1138_bus_matrix.mtx"
+precision = "double"
+
+[benchmarks.eigen-qr-cuda.params]
+device = "cuda"
+input-matrix = "./static/1138_bus_matrix.mtx"
+precision = "double"
+
+# As in TNL's example: the QR algorithms are very slow and the sparse sizes are capped
+# (both executables timed out after 1 h with the defaults).
+[benchmarks.eigen-random.params]
+precision = "double"
+with-qr-householder = false
+with-qr-gram-schmidt = false
+with-qr-givens = false
+max-size-dense = 2000
+max-size-sparse = 2000
+
+[benchmarks.eigen-random-cuda.params]
+device = "cuda"
+precision = "double"
+with-qr-householder = false
+with-qr-gram-schmidt = false
+with-qr-givens = false
+max-size-dense = 2000
+max-size-sparse = 2000
+
+# ── Grids, heat equation, ODE solvers ────────────────────────────────────
 
 [benchmarks.grid-1D.params]
 x-dimension = 1000
 
 [benchmarks.grid-1D-cuda.params]
+device = "cuda"
 x-dimension = 1000
 
 [benchmarks.grid-2D.params]
@@ -55,6 +125,7 @@ x-dimension = 100
 y-dimension = 100
 
 [benchmarks.grid-2D-cuda.params]
+device = "cuda"
 x-dimension = 100
 y-dimension = 100
 
@@ -64,6 +135,7 @@ y-dimension = 32
 z-dimension = 32
 
 [benchmarks.grid-3D-cuda.params]
+device = "cuda"
 x-dimension = 32
 y-dimension = 32
 z-dimension = 32
@@ -73,6 +145,7 @@ min-x-dimension = 100
 max-x-dimension = 200
 
 [benchmarks.heat-equation-cuda.params]
+device = "cuda"
 min-x-dimension = 100
 max-x-dimension = 200
 
@@ -81,8 +154,38 @@ solvers = ["euler"]
 size = 65536
 
 [benchmarks.ode-solvers-cuda.params]
+device = "cuda"
 solvers = ["euler"]
 size = 65536
+
+# ── NDArray ──────────────────────────────────────────────────────────────
+
+[benchmarks.ndarray-cuda.params]
+device = "cuda"
+
+[benchmarks.ndarray-boundary-cuda.params]
+device = "cuda"
+
+# TNL's example sizes ("~2 min" on the host, "~1 min" on the GPU); both executables
+# timed out after 1 h with the defaults.
+[benchmarks.ndarray-reduction.params]
+device = "host"
+openmp-max-threads = 4
+sizes-2d-3d = [256, 1024]
+sizes-4d = [64, 256]
+sizes-5d-6d = [16, 64]
+min-elements = 1000000
+max-elements = 50000000
+
+[benchmarks.ndarray-reduction-cuda.params]
+device = "cuda"
+sizes-2d-3d = [256, 1024]
+sizes-4d = [64, 256]
+sizes-5d-6d = [16, 64]
+min-elements = 10000000
+max-elements = 100000000
+
+# ── Sparse: segments, linear solvers, graphs ─────────────────────────────
 
 [benchmarks.segments.params]
 min-segment-size = 1
@@ -90,36 +193,50 @@ max-segment-size = 64
 max-segments-count = 65536
 
 [benchmarks.segments-cuda.params]
+device = "cuda"
 min-segment-size = 1
 max-segment-size = 64
 max-segments-count = 65536
 
-[benchmarks.sort.params]
-size = 1048576
-
-[benchmarks.sort-cuda.params]
-size = 1048576
-
+# TNL's default allows 10⁹ iterations, so a solver that does not converge runs until
+# the timeout (both executables timed out after 1 h); limits as in TNL's example.
 [benchmarks.linear-solvers.params]
 input-matrix = "./static/1138_bus_matrix.mtx"
+max-iterations = 10000
+convergence-residue = 1.0e-11
 
 [benchmarks.linear-solvers-cuda.params]
+device = "cuda"
 input-matrix = "./static/1138_bus_matrix.mtx"
+max-iterations = 10000
+convergence-residue = 1.0e-11
 
 [benchmarks.graphs-bfs.params]
 input-file = "./static/1138_bus_matrix.mtx"
 
 [benchmarks.graphs-bfs-cuda.params]
+device = "cuda"
 input-file = "./static/1138_bus_matrix.mtx"
 
 [benchmarks.graphs-mst.params]
 input-file = "./static/1138_bus_matrix.mtx"
 
 [benchmarks.graphs-mst-cuda.params]
+device = "cuda"
 input-file = "./static/1138_bus_matrix.mtx"
 
 [benchmarks.graphs-sssp.params]
 input-file = "./static/1138_bus_matrix.mtx"
 
 [benchmarks.graphs-sssp-cuda.params]
+device = "cuda"
 input-file = "./static/1138_bus_matrix.mtx"
+
+# ── Sorting ──────────────────────────────────────────────────────────────
+
+[benchmarks.sort.params]
+size = 1048576
+
+[benchmarks.sort-cuda.params]
+device = "cuda"
+size = 1048576
