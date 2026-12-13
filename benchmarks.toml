@@ -203,6 +203,9 @@ max-segments-count = 65536
 # plus the direct solvers still did not fit 1 h on the host, so only a representative
 # subset runs. ILU is not implemented for CUDA, so the GPU runs Jacobi only.
 [benchmarks.linear-solvers.params]
+# All 16 threads on this small matrix make one solve ~4500x slower (90 s instead of
+# 20 ms) once anything else uses the node; the thread count also changes the iterations.
+openmp-max-threads = 4
 input-matrix = "./static/1138_bus_matrix.mtx"
 max-iterations = 10000
 convergence-residue = 1.0e-11
