@@ -135,11 +135,14 @@ class TestRunBenchmarks:
             "tnl-benchmark-blas.log",
             "tnl-benchmark-blas.metadata.json",
             "tnl-benchmark-blas.runner-config.json",
+            "tnl-benchmark-blas.times.json",
         ]
         runner_config = json.loads(
             (archive_dir / "tnl-benchmark-blas.runner-config.json").read_text()
         )
         assert runner_config["benchmarks"]["blas"]["params"]["precision"] == "double"
+        times = json.loads((archive_dir / "tnl-benchmark-blas.times.json").read_text())
+        assert times["duration"] >= 0
 
 
 class TestBenchmarkSelection:
