@@ -144,6 +144,30 @@ class TestRunBenchmarks:
         times = json.loads((archive_dir / "tnl-benchmark-blas.times.json").read_text())
         assert times["duration"] >= 0
 
+    def test_archived_outputs_are_read_back_as_measured(
+        self, bin_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_binary(bin_dir, "tnl-benchmark-blas")
+        monkeypatch.setattr(ing, "run_command", FakeRunner())
+        archive_dir = tmp_path / "archive"
+        archive_dir.mkdir()
+        (archive_dir / ing.ARCHIVE_RUN_INFO_FILE).write_text(
+            json.dumps({"tnl_commit": "abc123"})
+        )
+
+        [measured] = ing.run_benchmarks(archive_dir=archive_dir)
+        commit_hash, [loaded] = ing.load_archive(archive_dir)
+
+        assert commit_hash == "abc123"
+        assert loaded.benchmark_name == measured.benchmark_name
+        assert (loaded.start_time, loaded.end_time, loaded.duration) == (
+            measured.start_time,
+            measured.end_time,
+            measured.duration,
+        )
+        assert Path(loaded.log_path).read_text() == Path(measured.log_path).read_text()
+        assert Path(loaded.log_path).parent == archive_dir
+
 
 class TestBenchmarkSelection:
     @pytest.fixture(autouse=True)

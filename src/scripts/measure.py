@@ -11,7 +11,12 @@ import os
 import signal
 import socket
 
-from src.ingest.ingest import exit_on_sigterm, new_archive_dir, run_benchmarks
+from src.ingest.ingest import (
+    ARCHIVE_RUN_INFO_FILE,
+    exit_on_sigterm,
+    new_archive_dir,
+    run_benchmarks,
+)
 from src.ingest.utils import (
     WORKSPACE_PATH,
     build_tnl,
@@ -57,7 +62,7 @@ def main() -> None:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
     }
-    (archive_dir / "run.json").write_text(json.dumps(run_info, indent=2))
+    (archive_dir / ARCHIVE_RUN_INFO_FILE).write_text(json.dumps(run_info, indent=2))
     logger.info("TNL commit %s, raw output archived in %s", commit_hash, archive_dir)
 
     finished = sum(1 for _ in run_benchmarks(archive_dir=archive_dir))

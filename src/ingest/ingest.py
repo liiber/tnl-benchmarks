@@ -164,6 +164,34 @@ def _archive(output: BenchmarkOutput, config: RunnerConfig, archive_dir: Path) -
     logger.debug("Archived the output of %s in %s", output.benchmark_name, archive_dir)
 
 
+ARCHIVE_RUN_INFO_FILE = "run.json"
+ARCHIVE_TIMES_FILE_SUFFIX = ".times.json"
+
+
+def load_archive(archive_dir: Path) -> tuple[CommitHash, list[BenchmarkOutput]]:
+    """Read back a measurement archived by a run without the database."""
+    run_info = json.loads((archive_dir / ARCHIVE_RUN_INFO_FILE).read_text())
+    outputs: list[BenchmarkOutput] = []
+    for times_path in sorted(archive_dir.glob(f"*{ARCHIVE_TIMES_FILE_SUFFIX}")):
+        benchmark_name = times_path.name.removesuffix(ARCHIVE_TIMES_FILE_SUFFIX)
+        times = json.loads(times_path.read_text())
+        outputs.append(
+            BenchmarkOutput(
+                benchmark_name=benchmark_name,
+                metadata_path=str(
+                    archive_dir / f"{benchmark_name}{BENCHMARK_METADATA_FILE_SUFFIX}"
+                ),
+                log_path=str(
+                    archive_dir / f"{benchmark_name}{BENCHMARK_LOG_FILE_SUFFIX}"
+                ),
+                start_time=datetime.fromisoformat(times["start_time"]),
+                end_time=datetime.fromisoformat(times["end_time"]),
+                duration=times["duration"],
+            )
+        )
+    return CommitHash(run_info["tnl_commit"]), outputs
+
+
 def _execute_benchmark(
     benchmark_name: str, base_config: RunnerConfig, archive_dir: Path | None
 ) -> BenchmarkOutput | None:
