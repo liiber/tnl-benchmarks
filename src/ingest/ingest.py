@@ -152,7 +152,44 @@ def _archive(output: BenchmarkOutput, config: RunnerConfig, archive_dir: Path) -
     shutil.copy2(output.metadata_path, archive_dir)
     runner_config_path = archive_dir / f"{output.benchmark_name}.runner-config.json"
     runner_config_path.write_text(json.dumps(config.to_runner_json(), indent=2))
+    # The times are not in TNL's output, and the archive may be stored only later.
+    times = {
+        "start_time": output.start_time.isoformat(),
+        "end_time": output.end_time.isoformat(),
+        "duration": output.duration,
+    }
+    (archive_dir / f"{output.benchmark_name}.times.json").write_text(
+        json.dumps(times, indent=2)
+    )
     logger.debug("Archived the output of %s in %s", output.benchmark_name, archive_dir)
+
+
+ARCHIVE_RUN_INFO_FILE = "run.json"
+ARCHIVE_TIMES_FILE_SUFFIX = ".times.json"
+
+
+def load_archive(archive_dir: Path) -> tuple[CommitHash, list[BenchmarkOutput]]:
+    """Read back a measurement archived by a run without the database."""
+    run_info = json.loads((archive_dir / ARCHIVE_RUN_INFO_FILE).read_text())
+    outputs: list[BenchmarkOutput] = []
+    for times_path in sorted(archive_dir.glob(f"*{ARCHIVE_TIMES_FILE_SUFFIX}")):
+        benchmark_name = times_path.name.removesuffix(ARCHIVE_TIMES_FILE_SUFFIX)
+        times = json.loads(times_path.read_text())
+        outputs.append(
+            BenchmarkOutput(
+                benchmark_name=benchmark_name,
+                metadata_path=str(
+                    archive_dir / f"{benchmark_name}{BENCHMARK_METADATA_FILE_SUFFIX}"
+                ),
+                log_path=str(
+                    archive_dir / f"{benchmark_name}{BENCHMARK_LOG_FILE_SUFFIX}"
+                ),
+                start_time=datetime.fromisoformat(times["start_time"]),
+                end_time=datetime.fromisoformat(times["end_time"]),
+                duration=times["duration"],
+            )
+        )
+    return CommitHash(run_info["tnl_commit"]), outputs
 
 
 def _execute_benchmark(
@@ -360,14 +397,22 @@ async def ingest_results(output: BenchmarkOutput, commit_hash: CommitHash) -> bo
     return stored
 
 
-def _exit_on_sigterm(signum: int, _frame: FrameType | None) -> None:
+def new_archive_dir(commit_hash: CommitHash) -> Path:
+    return (
+        Path(WORKSPACE_PATH)
+        / "archive"
+        / f"{utcnow():%Y%m%dT%H%M%SZ}-{commit_hash[:12]}"
+    )
+
+
+def exit_on_sigterm(signum: int, _frame: FrameType | None) -> None:
     # The API cancels an ingest with SIGTERM. Raising here lets run_command stop the
     # benchmark's own process group before this process exits, instead of orphaning it.
     raise SystemExit(128 + signum)
 
 
 async def benchmark_ingest_runner(prepare_sources: bool = True) -> None:
-    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    signal.signal(signal.SIGTERM, exit_on_sigterm)
     os.makedirs(WORKSPACE_PATH, exist_ok=True)
 
     if prepare_sources:
@@ -375,11 +420,7 @@ async def benchmark_ingest_runner(prepare_sources: bool = True) -> None:
         build_tnl()
 
     commit_hash = get_git_commit_hash()
-    archive_dir = (
-        Path(WORKSPACE_PATH)
-        / "archive"
-        / f"{utcnow():%Y%m%dT%H%M%SZ}-{commit_hash[:12]}"
-    )
+    archive_dir = new_archive_dir(commit_hash)
     logger.info("TNL commit %s, raw output archived in %s", commit_hash, archive_dir)
 
     stored = skipped = 0

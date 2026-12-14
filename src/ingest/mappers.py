@@ -49,6 +49,10 @@ class MachineInfo:
         return MachineHash(hashlib.sha256(json.dumps(identity).encode()).hexdigest())
 
 
+def _rounded(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
 def parse_machine_info(metadata: Mapping[str, Scalar]) -> MachineInfo:
     """Map a parsed ``.metadata.json`` dict onto ``BenchmarkMachine`` column values.
 
@@ -61,8 +65,8 @@ def parse_machine_info(metadata: Mapping[str, Scalar]) -> MachineInfo:
             metadata.get("CPU cache sizes (L1d, L1i, L2, L3) (kiB)")
         ),
         cpu_cores=convert_to_optional_int(metadata.get("CPU cores")),
-        cpu_max_frequency=convert_to_optional_int(
-            metadata.get("CPU max frequency (MHz)")
+        cpu_max_frequency=_rounded(
+            convert_to_optional_float(metadata.get("CPU max frequency (MHz)"))
         ),
         cpu_model_name=convert_to_optional_str(metadata.get("CPU model name")),
         cpu_threads_per_core=convert_to_optional_int(

@@ -28,6 +28,13 @@ class TestParseMachineInfo:
         assert info.cpu_max_frequency == 3600
         assert info.cpu_threads_per_core == 1
 
+    def test_fractional_cpu_frequency_is_rounded(self) -> None:
+        # AMD CPUs report e.g. "5756.452000" MHz.
+        info = parse_machine_info(
+            {**CPU_METADATA, "CPU max frequency (MHz)": "5756.452000"}
+        )
+        assert info.cpu_max_frequency == 5756
+
     def test_maps_system_fields(self) -> None:
         info = parse_machine_info(CPU_METADATA)
         assert info.host_name == "gp7"
